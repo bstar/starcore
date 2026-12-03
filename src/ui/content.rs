@@ -18,6 +18,12 @@ pub trait Content {
     fn canvas(&mut self, _id: &Id) -> Option<Canvas> {
         None
     }
+    /// Pointer shapes in frame pixels, for places no single view owns, such
+    /// as a drag handle that straddles the gap between two panes. A view's
+    /// own surface regions win over these wherever it declares a shape.
+    fn cursors(&mut self, _frame: &super::Frame) -> Vec<crate::native_surface::CursorRegion> {
+        vec![]
+    }
 }
 pub struct EmptyContent;
 impl Content for EmptyContent {}

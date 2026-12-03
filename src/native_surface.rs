@@ -132,6 +132,59 @@ pub struct TextCaret {
     pub byte: usize,
     pub color: String,
 }
+/// The pointer shape shown while the mouse is over part of a surface. Names
+/// follow CSS cursor names, which is what terminals accept in OSC 22.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Cursor {
+    /// The terminal's ordinary arrow.
+    #[default]
+    Default,
+    /// A hand: something that acts when clicked.
+    Pointer,
+    /// An I-beam: editable or selectable text.
+    Text,
+    /// Drags left and right, such as a divider between columns.
+    ColumnResize,
+    /// Drags up and down, such as a divider between rows.
+    RowResize,
+    /// Something that can be picked up and moved.
+    Grab,
+    /// Something being moved.
+    Grabbing,
+    Move,
+    Crosshair,
+    /// Present but unavailable.
+    NotAllowed,
+    Wait,
+    Help,
+}
+impl Cursor {
+    /// The CSS cursor name, as OSC 22 expects it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Pointer => "pointer",
+            Self::Text => "text",
+            Self::ColumnResize => "ew-resize",
+            Self::RowResize => "ns-resize",
+            Self::Grab => "grab",
+            Self::Grabbing => "grabbing",
+            Self::Move => "move",
+            Self::Crosshair => "crosshair",
+            Self::NotAllowed => "not-allowed",
+            Self::Wait => "wait",
+            Self::Help => "help",
+        }
+    }
+}
+/// A pointer shape for part of a surface. Later regions win where they
+/// overlap. Older frontends ignore this optional presentation hint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CursorRegion {
+    pub rect: PixelRect,
+    pub cursor: Cursor,
+}
 /// A presentation-only hover color for an existing background fill. It does
 /// not carry an action or alter the controller's selection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,6 +247,9 @@ pub struct Surface {
     pub right_aligned_text: Vec<u16>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub text_carets: Vec<TextCaret>,
+    /// Pointer shapes, in surface pixels. Hit regions without one show a hand.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cursors: Vec<CursorRegion>,
 }
 fn is_false(value: &bool) -> bool {
     !*value
@@ -266,6 +322,7 @@ impl Surface {
             centered_text: vec![],
             right_aligned_text: vec![],
             text_carets: vec![],
+            cursors: vec![],
         }
     }
     pub fn with_physical_text(mut self) -> Self {
@@ -348,6 +405,9 @@ impl Surface {
         for hit in &mut self.hits {
             rect(&mut hit.rect)?;
         }
+        for region in &mut self.cursors {
+            rect(&mut region.rect)?;
+        }
         self.validate()?;
         Ok(self)
     }
@@ -370,7 +430,8 @@ impl Surface {
                 && self.text_rules.len() <= 256
                 && self.centered_text.len() <= 4096
                 && self.right_aligned_text.len() <= 4096
-                && self.text_carets.len() <= 256,
+                && self.text_carets.len() <= 256
+                && self.cursors.len() <= 256,
             "surface exceeds limits"
         );
         anyhow::ensure!(
@@ -521,10 +582,39 @@ impl Surface {
                 .all(|h| inside(h.rect) && h.action.len() <= 128),
             "invalid surface hit region"
         );
+        anyhow::ensure!(
+            self.cursors.iter().all(|c| inside(c.rect)),
+            "invalid surface cursor region"
+        );
         Ok(())
     }
     pub fn hit(&self, x: u16, y: u16) -> Option<&HitRegion> {
         self.hits.iter().rev().find(|hit| hit.rect.contains(x, y))
+    }
+    /// Show `cursor` while the pointer is over `rect`.
+    /// The region is clipped to the surface.
+    pub fn cursor(&mut self, rect: PixelRect, cursor: Cursor) {
+        let right = (u32::from(rect.x) + u32::from(rect.width)).min(u32::from(self.width));
+        let bottom = (u32::from(rect.y) + u32::from(rect.height)).min(u32::from(self.height));
+        let rect = PixelRect::new(
+            rect.x,
+            rect.y,
+            right.saturating_sub(u32::from(rect.x)) as u16,
+            bottom.saturating_sub(u32::from(rect.y)) as u16,
+        );
+        if rect.width > 0 && rect.height > 0 && self.cursors.len() < 256 {
+            self.cursors.push(CursorRegion { rect, cursor });
+        }
+    }
+    /// The pointer shape at a surface pixel: the last declared region holding
+    /// it, otherwise a hand over a hit region.
+    pub fn cursor_at(&self, x: u16, y: u16) -> Option<Cursor> {
+        self.cursors
+            .iter()
+            .rev()
+            .find(|c| c.rect.contains(x, y))
+            .map(|c| c.cursor)
+            .or_else(|| self.hit(x, y).map(|_| Cursor::Pointer))
     }
     pub fn fill(&mut self, rect: PixelRect, color: &str, radius: u16) {
         self.nodes.push(Primitive::Fill {

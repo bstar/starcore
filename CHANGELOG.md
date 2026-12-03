@@ -15,6 +15,16 @@ On 0.x, an API change is a minor bump and a fix is a patch.
   it reports `canvas_focus_v1`, and the session drops the message for peers
   that do not, so older frontends never see an unknown message.
 
+- Pointer shapes. `native_surface::Cursor` names the CSS cursors terminals
+  accept in OSC 22 (default, pointer, text, column and row resize, grab,
+  grabbing, move, crosshair, not-allowed, wait, help). A surface declares them
+  with `Surface::cursor(rect, cursor)`, stored in the new serde-defaulted
+  `Surface::cursors`, so older frontends ignore them. `Content::cursors` adds
+  frame-level regions, for a drag handle that straddles two panes. Field
+  widgets show a text cursor and hit regions without a declared shape show a
+  hand. The frontend takes the topmost surface's shape, ignores anything
+  beneath a modal, and a pane divider's resize shape wins over all of them.
+
 ### Changed
 
 - A client key hook may consume a key press it handled itself, instead of the

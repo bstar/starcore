@@ -1,62 +1,103 @@
 //! Local pointer feedback: never wait for the remote controller on hover.
-use crate::native_surface::PixelRect;
+use crate::native_surface::{Cursor, PixelRect};
 use std::io::Write;
 
+/// The shape the terminal is showing, and the one a left-button drag holds
+/// until release so the pointer does not flicker as it leaves its target.
 #[derive(Default)]
 pub(super) struct Pointer {
-    resizing: bool,
-    pointing: bool,
-    captured: bool,
+    shown: Cursor,
+    captured: Option<Cursor>,
 }
 impl Pointer {
+    /// Resolve the shape at `pixel`: a held drag, then a resize handle (a tall
+    /// one divides columns, a wide one rows), then the surface's declared
+    /// shape, then a hand over anything clickable.
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         action: &str,
         left: bool,
         pixel: [u32; 2],
         handles: &[PixelRect],
+        declared: Option<Cursor>,
         clickable: bool,
         out: &mut impl Write,
     ) -> std::io::Result<()> {
-        let hit = handles.iter().any(|r| {
-            pixel[0] >= u32::from(r.x)
-                && pixel[0] < u32::from(r.x) + u32::from(r.width)
-                && pixel[1] >= u32::from(r.y)
-                && pixel[1] < u32::from(r.y) + u32::from(r.height)
+        let handle = handles
+            .iter()
+            .find(|r| {
+                pixel[0] >= u32::from(r.x)
+                    && pixel[0] < u32::from(r.x) + u32::from(r.width)
+                    && pixel[1] >= u32::from(r.y)
+                    && pixel[1] < u32::from(r.y) + u32::from(r.height)
+            })
+            .map(|r| {
+                if r.height > r.width {
+                    Cursor::ColumnResize
+                } else {
+                    Cursor::RowResize
+                }
+            });
+        let here = handle.or(declared).unwrap_or(if clickable {
+            Cursor::Pointer
+        } else {
+            Cursor::Default
         });
         if action == "down" && left {
-            self.captured = hit;
+            self.captured = (here != Cursor::Default).then_some(here);
         }
         if action == "up" {
-            self.captured = false;
+            self.captured = None;
         }
-        self.set(self.captured || hit, clickable, out)
+        self.set(self.captured.unwrap_or(here), out)
     }
-    fn set(&mut self, resizing: bool, pointing: bool, out: &mut impl Write) -> std::io::Result<()> {
-        let pointing = pointing && !resizing;
-        if resizing != self.resizing || pointing != self.pointing {
-            out.write_all(if resizing {
-                b"\x1b]22;ns-resize\x1b\\"
-            } else if pointing {
-                b"\x1b]22;pointer\x1b\\"
+    fn set(&mut self, cursor: Cursor, out: &mut impl Write) -> std::io::Result<()> {
+        if cursor != self.shown {
+            if cursor == Cursor::Default {
+                out.write_all(b"\x1b]22;\x1b\\")?;
             } else {
-                b"\x1b]22;\x1b\\"
-            })?;
+                write!(out, "\x1b]22;{}\x1b\\", cursor.name())?;
+            }
             out.flush()?;
-            self.resizing = resizing;
-            self.pointing = pointing;
+            self.shown = cursor;
         }
         Ok(())
     }
     pub fn reset(&mut self, out: &mut impl Write) -> std::io::Result<()> {
-        self.captured = false;
-        self.set(false, false, out)
+        self.captured = None;
+        self.set(Cursor::Default, out)
     }
 }
 impl Drop for Pointer {
     fn drop(&mut self) {
         let _ = self.reset(&mut std::io::stdout().lock());
     }
+}
+/// The shape the topmost surface under `pixel` declares, if any. A surface
+/// with nothing to say at that pixel lets the one beneath answer, so a view
+/// that wants the plain arrow over its whole area declares `Cursor::Default`
+/// for it first. Surfaces beneath a menu or dialog declare nothing.
+pub(super) fn declared_cursor(scene: &super::protocol::Scene, pixel: [u32; 2]) -> Option<Cursor> {
+    use super::protocol::Component;
+    let modal = scene
+        .components
+        .iter()
+        .rposition(|c| matches!(c, Component::Menu { .. } | Component::Dialog { .. }));
+    for (component, c) in scene.components.iter().enumerate().rev() {
+        if modal.is_some_and(|index| component <= index) {
+            return None;
+        }
+        let Component::Surface { surface, .. } = c else {
+            continue;
+        };
+        if let Some([x, y]) = surface_point(scene, component, pixel.map(f64::from)) {
+            if let Some(cursor) = surface.cursor_at(x, y) {
+                return Some(cursor);
+            }
+        }
+    }
+    None
 }
 pub(super) fn clickable_regions(scene: &super::protocol::Scene) -> Vec<super::protocol::Rect> {
     use super::protocol::{Component, Rect};
@@ -534,14 +575,14 @@ mod tests {
     fn clickable_hover_uses_hand_and_resets_without_repeated_output() {
         let mut p = Pointer::default();
         let mut out = vec![];
-        p.update("move", false, [1, 1], &[], true, &mut out)
+        p.update("move", false, [1, 1], &[], None, true, &mut out)
             .unwrap();
         assert_eq!(out, b"\x1b]22;pointer\x1b\\");
         let len = out.len();
-        p.update("move", false, [1, 1], &[], true, &mut out)
+        p.update("move", false, [1, 1], &[], None, true, &mut out)
             .unwrap();
         assert_eq!(out.len(), len);
-        p.update("move", false, [1, 1], &[], false, &mut out)
+        p.update("move", false, [1, 1], &[], None, false, &mut out)
             .unwrap();
         assert!(out.ends_with(b"\x1b]22;\x1b\\"));
     }
@@ -550,22 +591,113 @@ mod tests {
         let mut p = Pointer::default();
         let mut out = vec![];
         let regions = [PixelRect::new(0, 10, 100, 16)];
-        p.update("move", false, [50, 15], &regions, false, &mut out)
+        p.update("move", false, [50, 15], &regions, None, false, &mut out)
             .unwrap();
         assert_eq!(out, b"\x1b]22;ns-resize\x1b\\");
-        p.update("down", true, [50, 15], &regions, false, &mut out)
+        p.update("down", true, [50, 15], &regions, None, false, &mut out)
             .unwrap();
-        p.update("drag", true, [50, 90], &[], false, &mut out)
+        p.update("drag", true, [50, 90], &[], None, false, &mut out)
             .unwrap();
-        assert!(p.resizing);
+        assert_eq!(p.shown, Cursor::RowResize);
         assert_eq!(out.len(), b"\x1b]22;ns-resize\x1b\\".len());
-        p.update("up", true, [50, 90], &regions, false, &mut out)
+        p.update("up", true, [50, 90], &regions, None, false, &mut out)
             .unwrap();
-        assert!(!p.resizing);
-        p.update("down", true, [50, 15], &regions, false, &mut out)
+        assert_eq!(p.shown, Cursor::Default);
+        p.update("down", true, [50, 15], &regions, None, false, &mut out)
             .unwrap();
         p.reset(&mut out).unwrap();
-        assert!(!p.captured && !p.resizing);
+        assert!(p.captured.is_none() && p.shown == Cursor::Default);
         assert!(out.ends_with(b"\x1b]22;\x1b\\"));
+    }
+    #[test]
+    fn tall_handles_resize_columns_and_declared_shapes_beat_the_hand() {
+        let mut p = Pointer::default();
+        let mut out = vec![];
+        let handle = [PixelRect::new(100, 0, 6, 400)];
+        p.update(
+            "move",
+            false,
+            [102, 50],
+            &handle,
+            Some(Cursor::Text),
+            true,
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(out, b"\x1b]22;ew-resize\x1b\\");
+        out.clear();
+        p.update(
+            "move",
+            false,
+            [10, 50],
+            &handle,
+            Some(Cursor::Text),
+            true,
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(out, b"\x1b]22;text\x1b\\");
+        out.clear();
+        p.update(
+            "move",
+            false,
+            [10, 50],
+            &handle,
+            Some(Cursor::Default),
+            true,
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(out, b"\x1b]22;\x1b\\");
+    }
+    #[test]
+    fn surfaces_declare_shapes_in_their_own_pixels_above_modals_only() {
+        use super::super::protocol::{Component, Rect};
+        use crate::native_surface::{HitRegion, Surface};
+        let mut scene = row_scene();
+        scene.components.clear();
+        let mut surface = Surface::new(400, 200, "#202020".into());
+        surface.hits.push(HitRegion {
+            rect: PixelRect::new(0, 0, 100, 20),
+            action: "open".into(),
+        });
+        surface.cursor(PixelRect::new(0, 100, 400, 200), Cursor::Text);
+        surface.cursor(PixelRect::new(390, 0, 20, 200), Cursor::ColumnResize);
+        assert_eq!(
+            surface.cursors[0].rect.height, 100,
+            "clipped to the surface"
+        );
+        assert!(surface.validate().is_ok());
+        scene.components.push(Component::Surface {
+            rect: Rect {
+                x: 0,
+                y: 0,
+                width: 40,
+                height: 10,
+            },
+            surface,
+        });
+        assert_eq!(declared_cursor(&scene, [10, 10]), Some(Cursor::Pointer));
+        assert_eq!(declared_cursor(&scene, [10, 150]), Some(Cursor::Text));
+        assert_eq!(
+            declared_cursor(&scene, [395, 150]),
+            Some(Cursor::ColumnResize)
+        );
+        assert_eq!(declared_cursor(&scene, [200, 50]), None);
+        let Component::Surface { surface, .. } = &scene.components[0] else {
+            panic!()
+        };
+        let dense = surface.clone().at_density(2).unwrap();
+        assert_eq!(dense.cursor_at(20, 300), Some(Cursor::Text));
+        scene.components.push(Component::Dialog {
+            rect: Rect {
+                x: 0,
+                y: 0,
+                width: 40,
+                height: 10,
+            },
+            title: "Confirm".into(),
+        });
+        assert_eq!(declared_cursor(&scene, [10, 150]), None);
     }
 }

@@ -476,6 +476,7 @@ impl Runtime {
         let node_start = surface.nodes.len();
         let hit_start = surface.hits.len();
         let hover_start = surface.hover_fills.len();
+        let cursor_start = surface.cursors.len();
         let style = &self.visual;
         let rect = PixelRect::new(p.area.x, p.area.y, p.area.width, p.area.height);
         let focused = frame.focus.as_ref() == Some(&p.id);
@@ -1037,9 +1038,13 @@ impl Runtime {
                 .hits
                 .push(crate::native_surface::HitRegion { rect, action });
         }
+        if p.enabled && matches!(p.widget, Widget::Field { .. }) {
+            surface.cursor(rect, crate::native_surface::Cursor::Text);
+        }
         if !p.modal && frame.placements.iter().any(|p| p.modal) {
             surface.hits.truncate(hit_start);
             surface.hover_fills.truncate(hover_start);
+            surface.cursors.truncate(cursor_start);
         }
     }
     #[cfg(feature = "terminal-graphics")]
@@ -1167,6 +1172,11 @@ impl Runtime {
                         }
                     }
                     self.paint_native(&mut surface, &frame, &local);
+                }
+                if !modal {
+                    for region in content.cursors(&frame) {
+                        surface.cursor(region.rect, region.cursor);
+                    }
                 }
                 self.apply_typography(&mut surface);
                 self.visual.mount(&mut scene, surface, bounds.x, bounds.y)?;

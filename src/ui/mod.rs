@@ -1253,6 +1253,58 @@ mod tests {
         );
     }
     #[test]
+    fn native_fields_show_a_text_cursor() {
+        let view = View::new(Node::new(
+            "name",
+            Widget::Field {
+                value: "hello".into(),
+                placeholder: String::new(),
+                secret: false,
+                multiline: false,
+            },
+        ));
+        let mut ui = Runtime::new(view, Registry::default(), theme()).unwrap();
+        let surface = ui.render_surface(Viewport::graphics(640, 32)).unwrap();
+        assert_eq!(
+            surface.cursor_at(320, 16),
+            Some(crate::native_surface::Cursor::Text)
+        );
+        surface.validate().unwrap();
+    }
+    #[cfg(feature = "terminal-graphics")]
+    #[test]
+    fn content_declares_frame_cursors_beneath_its_own_views() {
+        use crate::native_surface::{Cursor, CursorRegion, PixelRect};
+        struct Handle;
+        impl content::Content for Handle {
+            fn cursors(&mut self, _frame: &Frame) -> Vec<CursorRegion> {
+                vec![CursorRegion {
+                    rect: PixelRect::new(100, 0, 8, 2000),
+                    cursor: Cursor::ColumnResize,
+                }]
+            }
+        }
+        let mut ui = Runtime::new(view(), registry(), theme()).unwrap();
+        let viewport = crate::terminal_graphics::Viewport {
+            columns: 80,
+            rows: 24,
+            width: 640,
+            height: 576,
+            generation: 1,
+        };
+        let scene = ui.render_scene_with(viewport, false, &mut Handle).unwrap();
+        let root = scene
+            .components
+            .iter()
+            .find_map(|c| match c {
+                crate::terminal_graphics::Component::Surface { surface, .. } => Some(surface),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(root.cursor_at(104, 300), Some(Cursor::ColumnResize));
+        root.validate().unwrap();
+    }
+    #[test]
     fn secret_and_long_native_fields_have_bounded_text_and_utf8_carets() {
         let secret = "秘密password".repeat(1000);
         let view = View::new(Node::new(

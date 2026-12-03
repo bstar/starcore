@@ -2000,11 +2000,16 @@ fn run_impl(
                         }
                         let clickable = logical
                             .is_some_and(|(x, y)| pointer_regions.iter().any(|r| r.contains(x, y)));
+                        let declared = last_scene
+                            .as_ref()
+                            .filter(|_| connected)
+                            .and_then(|scene| super::pointer::declared_cursor(scene, pixel));
                         pointer.update(
                             action,
                             button == 0,
                             pixel,
                             &resize_handles,
+                            declared,
                             clickable,
                             &mut io::stdout().lock(),
                         )?;
