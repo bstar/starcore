@@ -8,6 +8,8 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-03
+
 ### Added
 
 - `ServerMessage::FocusCanvas` lets an application hand a live canvas the
