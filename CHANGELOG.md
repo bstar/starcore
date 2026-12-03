@@ -30,6 +30,14 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 - A client key hook may consume a key press it handled itself, instead of the
   press always reaching the application as well.
 
+### Fixed
+
+- Emoji draw in color even when the terminal's font has its own monochrome
+  glyph for the code point, as JetBrains Mono Nerd Font does for ❤. Emoji
+  presentation sequences (default-emoji pictographs, VS16, keycaps, flags,
+  skin tones and ZWJ sequences) are shaped with the installed color emoji
+  family.
+
 ## [0.25.4] - 2026-11-26
 
 ### Added

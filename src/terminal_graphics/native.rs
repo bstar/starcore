@@ -62,6 +62,9 @@ pub(super) struct Painter {
     glyphs: SwashCache,
     text: HashMap<TextKey, Buffer>,
     text_bytes: usize,
+    /// A color emoji family, so emoji-presentation text never takes the
+    /// terminal font's monochrome glyph for the same code point.
+    emoji_family: Option<String>,
     assets: HashMap<String, Asset>,
     skin_assets: crate::native_surface::skin::assets::AssetCache,
     skin_scaled: HashMap<SkinKey, Pixmap>,
@@ -316,6 +319,80 @@ fn font_database() -> cosmic_text::fontdb::Database {
     }
     db
 }
+/// The first color emoji family installed, if any.
+fn emoji_family(db: &cosmic_text::fontdb::Database) -> Option<String> {
+    let names = [
+        "Noto Color Emoji",
+        "Apple Color Emoji",
+        "Twemoji",
+        "Segoe UI Emoji",
+        "JoyPixels",
+    ];
+    let have: Vec<&str> = db
+        .faces()
+        .flat_map(|f| f.families.iter().map(|(n, _)| n.as_str()))
+        .collect();
+    names
+        .iter()
+        .find(|n| have.iter().any(|h| h.eq_ignore_ascii_case(n)))
+        .map(|n| n.to_string())
+        .or_else(|| {
+            have.iter()
+                .find(|h| h.to_ascii_lowercase().contains("emoji"))
+                .map(|h| h.to_string())
+        })
+}
+
+/// Split text into runs, marking emoji-presentation sequences: pictographs
+/// that default to emoji, anything followed by VS16, keycaps, flags, and the
+/// ZWJ, modifier and tag characters that extend them.
+fn emoji_spans(text: &str) -> Vec<(std::ops::Range<usize>, bool)> {
+    fn wide(c: char) -> bool {
+        matches!(u32::from(c),
+            0x1F000..=0x1FAFF | 0x2614..=0x2615 | 0x2648..=0x2653 | 0x267F | 0x2693 | 0x26A1
+            | 0x26AA..=0x26AB | 0x26BD..=0x26BE | 0x26C4..=0x26C5 | 0x26CE | 0x26D4 | 0x26EA
+            | 0x26F2..=0x26F3 | 0x26F5 | 0x26FA | 0x26FD | 0x2705 | 0x270A..=0x270B | 0x2728
+            | 0x274C | 0x274E | 0x2753..=0x2755 | 0x2757 | 0x2795..=0x2797 | 0x27B0 | 0x27BF
+            | 0x2B1B..=0x2B1C | 0x2B50 | 0x2B55 | 0x231A..=0x231B | 0x23E9..=0x23EC | 0x23F0 | 0x23F3)
+    }
+    fn joiner(c: char) -> bool {
+        matches!(u32::from(c), 0x200D | 0xFE0F | 0x20E3 | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F)
+    }
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut out: Vec<(std::ops::Range<usize>, bool)> = vec![];
+    let mut i = 0;
+    while i < chars.len() {
+        let (start, c) = chars[i];
+        let next = chars.get(i + 1).map(|p| p.1);
+        let emoji = wide(c) || next == Some('\u{FE0F}') || next == Some('\u{20E3}');
+        let mut j = i + 1;
+        if emoji {
+            // Absorb modifiers and ZWJ-joined parts.
+            while j < chars.len() {
+                let c = chars[j].1;
+                // A modifier, or whatever a ZWJ joins on.
+                if joiner(c) || chars[j - 1].1 == '\u{200D}' {
+                    j += 1;
+                } else if (0x1F1E6..=0x1F1FF).contains(&u32::from(c))
+                    && j == i + 1
+                    && (0x1F1E6..=0x1F1FF).contains(&u32::from(chars[i].1))
+                {
+                    j += 1; // a flag's second letter
+                } else {
+                    break;
+                }
+            }
+        }
+        let end = chars.get(j).map_or(text.len(), |p| p.0);
+        match out.last_mut() {
+            Some((r, e)) if *e == emoji => r.end = end,
+            _ => out.push((start..end, emoji)),
+        }
+        i = j;
+    }
+    out
+}
+
 pub(super) fn terminal_typography(
     font: &super::font::Font,
 ) -> Option<super::capabilities::TerminalTypography> {
@@ -878,6 +955,7 @@ impl Painter {
             terminal_grid: None,
             terminal_symbols: HashSet::new(),
             pane_corner_radius: radius,
+            emoji_family: emoji_family(&db),
             fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
             font_factor,
             glyphs: SwashCache::new(),
@@ -1030,28 +1108,47 @@ impl Painter {
         };
         let fonts = &mut self.fonts;
         let cache_bytes = &mut self.text_bytes;
+        let emoji = &self.emoji_family;
         let buffer = self.text.entry(key.clone()).or_insert_with(|| {
             *cache_bytes += key.text.len();
             let mut b = Buffer::new(fonts, Metrics::new(size, line_height));
             b.set_wrap(fonts, Wrap::None);
-            b.set_text(
-                fonts,
-                &key.text,
-                &Attrs::new()
-                    .family(if key.ui_font {
-                        Family::Name(if mono {
-                            "Liberation Mono"
-                        } else {
-                            "Liberation Sans"
-                        })
-                    } else if mono {
-                        Family::Monospace
+            let attrs = Attrs::new()
+                .family(if key.ui_font {
+                    Family::Name(if mono {
+                        "Liberation Mono"
                     } else {
-                        Family::SansSerif
+                        "Liberation Sans"
                     })
-                    .weight(if bold { Weight::BOLD } else { Weight::NORMAL }),
-                Shaping::Advanced,
-            );
+                } else if mono {
+                    Family::Monospace
+                } else {
+                    Family::SansSerif
+                })
+                .weight(if bold { Weight::BOLD } else { Weight::NORMAL });
+            let spans = emoji_spans(&key.text);
+            match emoji.as_deref() {
+                Some(family) if spans.iter().any(|(_, e)| *e) => {
+                    let emoji_attrs = attrs.clone().family(Family::Name(family));
+                    b.set_rich_text(
+                        fonts,
+                        spans.iter().map(|(r, e)| {
+                            (
+                                &key.text[r.clone()],
+                                if *e {
+                                    emoji_attrs.clone()
+                                } else {
+                                    attrs.clone()
+                                },
+                            )
+                        }),
+                        &attrs,
+                        Shaping::Advanced,
+                        None,
+                    );
+                }
+                _ => b.set_text(fonts, &key.text, &attrs, Shaping::Advanced),
+            }
             b.shape_until_scroll(fonts, false);
             b
         });
@@ -3844,6 +3941,18 @@ mod tests {
                 .iter()
                 .any(|p| p[0] == 0 && p[1] == 255 && p[2] == 0));
         }
+    }
+
+    #[test]
+    fn emoji_presentation_sequences_get_their_own_spans() {
+        let text = "ok ❤️ hi 👍🏽 👨‍👩‍👧 1️⃣ 🇨🇦 ❤ x";
+        let marked: Vec<&str> = emoji_spans(text)
+            .into_iter()
+            .filter(|(_, e)| *e)
+            .map(|(r, _)| &text[r])
+            .collect();
+        assert_eq!(marked, ["❤️", "👍🏽", "👨‍👩‍👧", "1️⃣", "🇨🇦"]);
+        assert!(emoji_spans("plain").iter().all(|(_, e)| !e));
     }
 }
 
