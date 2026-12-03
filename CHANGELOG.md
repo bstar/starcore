@@ -8,6 +8,8 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-03
+
 ### Added
 
 - `drop_target::DropTarget` takes files dragged onto the window (OSC 72)
