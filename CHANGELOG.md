@@ -8,6 +8,31 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ## [Unreleased]
 
+### Added
+
+- `drop_target::DropTarget` takes files dragged onto the window (OSC 72)
+  without each application writing the protocol. Feed it each
+  `Input::Osc72` with a callback that says where files are accepted, and send
+  its `effects()`. It reports `DropEvent::Hover` for a drop highlight, then
+  `Files` with `DroppedFiles`: the original paths for a drop from the same
+  machine, or copies received through the terminal over SSH, kept in a private
+  folder until the value is dropped.
+
+- Paste events (OSC 5522). `Application::with_paste_events` turns on Kitty's
+  paste events (`client::run_with_paste_events`): a paste then lists the
+  clipboard's MIME types as `Input::Osc5522` instead of typing text, and
+  `clipboard::Paste` reads the wanted types with the paste's one-time password,
+  so pictures and copied files can be pasted, over SSH too.
+  `ServerMessage::Osc5522` carries the reads; a client that writes them
+  reports `clipboard_v1`, and the session drops them for peers that do not.
+
+- `Application::with_terminal_events` maps terminal events CORE does not read
+  itself, such as OSC 72 and OSC 5522 from a crossterm that parses them, to
+  inputs, with or without a presentation preference.
+
+- `Host::app_mut` gives the application outside an input, for example to pass
+  pasted text it read back to the host as an ordinary paste.
+
 ## [0.26.0] - 2026-12-03
 
 ### Added

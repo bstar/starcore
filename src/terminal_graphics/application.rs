@@ -49,6 +49,8 @@ pub struct Application {
     name: String,
     root: PathBuf,
     presentation: Option<client::PresentationPreference>,
+    events: Option<fn(&crate::crossterm::event::Event) -> Option<Input>>,
+    paste_events: bool,
 }
 impl Application {
     pub fn new(name: &str) -> Result<Self> {
@@ -67,6 +69,8 @@ impl Application {
         Ok(Self {
             name: name.into(),
             presentation: None,
+            events: None,
+            paste_events: false,
             root: runtime.join(format!("starcore-{name}")),
         })
     }
@@ -74,6 +78,27 @@ impl Application {
     /// path, and a terminal bridge retains its own local display preferences.
     pub fn with_presentation(mut self, preference: client::PresentationPreference) -> Self {
         self.presentation = Some(preference);
+        self
+    }
+    /// Receive the terminal's OSC 72 drag-and-drop messages as `Input::Osc72`,
+    /// for a `drop_target::DropTarget`. The application's crossterm must parse
+    /// OSC 72 into its own event, which `events` maps to `Input::Osc72`; the
+    /// stock parser turns unknown OSC replies into keys, so only opt in with a
+    /// parser that knows them. `events` may map other terminal events too.
+    pub fn with_terminal_events(
+        mut self,
+        events: fn(&crate::crossterm::event::Event) -> Option<Input>,
+    ) -> Self {
+        self.events = Some(events);
+        self
+    }
+    /// Also turn on Kitty's paste events: a paste arrives as OSC 5522 replies
+    /// (`Input::Osc5522`) for a `clipboard::Paste`, which can read images and
+    /// file lists from the clipboard of the computer at the terminal, over SSH
+    /// too. Needs `with_terminal_events` with a parser that keeps OSC 5522
+    /// replies whole and maps them to `Input::Osc5522`.
+    pub fn with_paste_events(mut self) -> Self {
+        self.paste_events = true;
         self
     }
     pub fn with_root(mut self, root: PathBuf) -> Self {
@@ -352,16 +377,26 @@ impl Application {
             attach_only,
             play: None,
         };
-        if let Some(preference) = &self.presentation {
-            client::run_with_preference(
+        if let (Some(events), true) = (self.events, self.paste_events) {
+            return client::run_with_paste_events(launch, events, self.presentation.clone());
+        }
+        match (self.events, &self.presentation) {
+            (Some(events), Some(preference)) => client::run_with_osc72_preference(
+                launch,
+                events,
+                || None,
+                client::PresentationOptions::default(),
+                preference.clone(),
+            ),
+            (Some(events), None) => client::run_with_events(launch, events),
+            (None, Some(preference)) => client::run_with_preference(
                 launch,
                 |_| None,
                 || None,
                 client::PresentationOptions::default(),
                 preference.clone(),
-            )
-        } else {
-            client::run(launch)
+            ),
+            (None, None) => client::run(launch),
         }
     }
 }

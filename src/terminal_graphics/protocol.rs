@@ -368,6 +368,11 @@ pub enum Input {
     Osc72 {
         text: String,
     },
+    /// One OSC 5522 clipboard reply from the terminal, without its framing,
+    /// for a `clipboard::Paste`. Sent only with paste events on.
+    Osc5522 {
+        text: String,
+    },
     Resize {
         viewport: Viewport,
     },
@@ -492,6 +497,12 @@ pub enum ServerMessage {
     Asset {
         id: String,
         png: String,
+    },
+    /// An OSC 5522 clipboard request for the terminal, from a
+    /// `clipboard::Paste`. Dropped for frontends without `clipboard_v1`.
+    Osc5522 {
+        meta: String,
+        payload: Option<String>,
     },
     Osc72 {
         #[serde(default)]

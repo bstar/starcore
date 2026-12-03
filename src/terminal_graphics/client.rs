@@ -328,6 +328,28 @@ impl Drop for Connection {
         }
     }
 }
+/// Kitty's paste-events mode (DECSET 5522), off again when the client ends.
+/// Terminals without it ignore the mode and keep pasting text.
+struct PasteEvents(bool);
+impl PasteEvents {
+    fn enable(on: bool) -> Result<Self> {
+        use std::io::Write;
+        if on {
+            io::stdout().write_all(b"\x1b[?5522h")?;
+            io::stdout().flush()?;
+        }
+        Ok(Self(on))
+    }
+}
+impl Drop for PasteEvents {
+    fn drop(&mut self) {
+        use std::io::Write;
+        if self.0 {
+            let _ = io::stdout().write_all(b"\x1b[?5522l");
+            let _ = io::stdout().flush();
+        }
+    }
+}
 struct TerminalGuard;
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
@@ -771,6 +793,29 @@ pub fn run_with_exports(launch: Launch, directory: std::path::PathBuf) -> Result
         Some(directory),
     )
 }
+/// OSC 72 drops as `run_with_osc72_preference`, plus Kitty's paste events:
+/// a paste reaches the application as OSC 5522 replies (`Input::Osc5522`)
+/// listing the clipboard's MIME types, for a `clipboard::Paste`, instead of
+/// as text. The caller's crossterm parser must keep OSC 72 and OSC 5522
+/// replies whole and `custom` must map them to `Input::Osc72` and
+/// `Input::Osc5522`. Terminals without paste events paste text as before.
+pub fn run_with_paste_events(
+    launch: Launch,
+    custom: fn(&Event) -> Option<Input>,
+    preference: Option<PresentationPreference>,
+) -> Result<()> {
+    run_impl_with(
+        launch,
+        custom,
+        true,
+        None,
+        || None,
+        PresentationOptions::default(),
+        preference,
+        None,
+        true,
+    )
+}
 #[allow(clippy::too_many_arguments)]
 fn run_impl(
     launch: Launch,
@@ -781,6 +826,30 @@ fn run_impl(
     options: PresentationOptions,
     preference: Option<PresentationPreference>,
     export_directory: Option<std::path::PathBuf>,
+) -> Result<()> {
+    run_impl_with(
+        launch,
+        custom,
+        terminal_extensions,
+        terminal_socket,
+        notices,
+        options,
+        preference,
+        export_directory,
+        false,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn run_impl_with(
+    launch: Launch,
+    custom: fn(&Event) -> Option<Input>,
+    terminal_extensions: bool,
+    terminal_socket: Option<&std::path::Path>,
+    notices: fn() -> Option<String>,
+    options: PresentationOptions,
+    preference: Option<PresentationPreference>,
+    export_directory: Option<std::path::PathBuf>,
+    paste_events: bool,
 ) -> Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         bail!("An interactive terminal is required to attach an application session");
@@ -804,6 +873,7 @@ fn run_impl(
     let environment = crate::presentation::Environment::detect();
     capabilities.open_urls_v1 = !environment.ssh && super::frontend_actions::available();
     capabilities.canvas_focus_v1 = true;
+    capabilities.clipboard_v1 = paste_events;
     let mut url_actions = super::frontend_actions::Frontend::new(capabilities.open_urls_v1);
     let profile = capabilities.profile(
         &environment,
@@ -897,6 +967,7 @@ fn run_impl(
     let _terminal = crate::term::init()?;
     let _guard = TerminalGuard;
     let _pixel_mouse = super::mouse::Mode::enable(capabilities.pixel_mouse)?;
+    let _paste_events = PasteEvents::enable(paste_events)?;
     use std::io::Write;
     let mut presenter = PresenterGuard(KittyPresenter::default());
     let mut pointer = super::pointer::Pointer::default();
@@ -1209,6 +1280,28 @@ fn run_impl(
                             )?;
                         }
                     }
+                }
+                ServerMessage::Osc5522 { meta, payload } => {
+                    if !paste_events {
+                        continue;
+                    }
+                    if meta.len() > 4096
+                        || payload.as_ref().is_some_and(|s| s.len() > 64 * 1024)
+                        || meta
+                            .bytes()
+                            .chain(payload.as_deref().unwrap_or("").bytes())
+                            .any(|b| b == 0x1b || b == 7)
+                    {
+                        fatal = Some("Invalid clipboard message".into());
+                        break;
+                    }
+                    let mut out = io::stdout().lock();
+                    write!(out, "\x1b]5522;{meta}")?;
+                    if let Some(payload) = payload {
+                        write!(out, ";{payload}")?;
+                    }
+                    out.write_all(b"\x1b\\")?;
+                    out.flush()?;
                 }
                 ServerMessage::Osc72 {
                     id: effect_id,

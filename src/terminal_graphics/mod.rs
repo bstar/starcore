@@ -13,6 +13,7 @@ pub mod capabilities;
 mod cell_video;
 pub mod cells;
 pub mod client;
+pub mod clipboard;
 mod drop_bridge;
 pub mod embedded_input;
 mod font;
@@ -56,3 +57,4 @@ mod audio_v2;
 mod pcm_cache;
 
 pub mod drop_receive;
+pub mod drop_target;

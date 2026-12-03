@@ -178,6 +178,11 @@ impl<A: Application> Host<A> {
     pub fn app(&self) -> &A {
         &self.app
     }
+    /// The application, to change outside an input. Changes made here are
+    /// not drawn until the next input, tick or refresh.
+    pub fn app_mut(&mut self) -> &mut A {
+        &mut self.app
+    }
     pub fn frame(&self) -> Option<&Frame> {
         self.ui.current_frame()
     }

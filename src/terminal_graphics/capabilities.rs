@@ -53,6 +53,9 @@ pub struct Capabilities {
     /// The application may give a live canvas the keyboard (`FocusCanvas`).
     #[serde(default)]
     pub canvas_focus_v1: bool,
+    /// The frontend relays Kitty's paste events and clipboard reads (OSC 5522).
+    #[serde(default)]
+    pub clipboard_v1: bool,
     /// Local Kitty/Cocoa mouse visibility, separate from captured video pixels.
     #[serde(default)]
     pub pointer_hiding: bool,
@@ -190,6 +193,7 @@ impl Capabilities {
             file_exports: false,
             open_urls_v1: false,
             canvas_focus_v1: false,
+            clipboard_v1: false,
             local_frames: false,
             streamed_frames: false,
             lossless_frames: true,
@@ -315,6 +319,7 @@ mod tests {
         assert!(!old.pixel_mouse);
         assert!(!old.open_urls_v1);
         assert!(!old.canvas_focus_v1);
+        assert!(!old.clipboard_v1);
     }
     #[test]
     fn image_support_does_not_claim_pixel_pointer_precision() {
@@ -326,6 +331,7 @@ mod tests {
             file_exports: false,
             open_urls_v1: false,
             canvas_focus_v1: false,
+            clipboard_v1: false,
             local_frames: false,
             streamed_frames: false,
             lossless_frames: true,
