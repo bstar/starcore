@@ -26,6 +26,7 @@ fn main() -> anyhow::Result<()> {
         placements: vec![],
         resize_handles: vec![],
         pointer_regions: vec![],
+        indicator: None,
         components: vec![
             Component::Panel {
                 rect: Rect {

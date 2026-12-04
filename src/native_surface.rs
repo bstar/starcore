@@ -220,6 +220,12 @@ pub struct Surface {
     /// Older peers ignore this additive presentation hint.
     #[serde(default, skip_serializing_if = "is_false")]
     pub ui_font: bool,
+    /// Draw proportional text in the bundled UI sans (Inter) instead of the
+    /// terminal font; monospace text keeps the terminal font. Measure it with
+    /// `terminal_graphics::text::ui_sans_width`. Older peers ignore this
+    /// additive presentation hint and use the terminal font.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ui_sans: bool,
     /// Fixed editor grid, in source pixels. Ordinary surfaces use shaped text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cell_size: Option<[u16; 2]>,
@@ -312,6 +318,7 @@ impl Surface {
             background,
             text_scale: TextScale::Terminal,
             ui_font: false,
+            ui_sans: false,
             cell_size: None,
             terminal_font_millipixels: None,
             assets: Default::default(),
@@ -334,6 +341,11 @@ impl Surface {
     pub fn with_ui_text(mut self) -> Self {
         self.text_scale = TextScale::Physical;
         self.ui_font = false;
+        self
+    }
+    /// Proportional text in the bundled UI sans (Inter).
+    pub fn with_ui_sans(mut self) -> Self {
+        self.ui_sans = true;
         self
     }
     /// Explicit fixed bundled face for artwork that must ignore terminal fonts.

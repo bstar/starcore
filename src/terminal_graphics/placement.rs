@@ -247,6 +247,7 @@ impl Placement {
             placements: Vec::new(),
             resize_handles: vec![],
             pointer_regions: vec![],
+            indicator: None,
             revision: scene.revision,
             interaction: scene.interaction,
             scroll_interaction: None,

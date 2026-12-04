@@ -323,6 +323,7 @@ impl Style {
             placements: vec![],
             resize_handles: vec![],
             pointer_regions: vec![],
+            indicator: None,
         }
     }
     /// Place a physical surface once for rendering, pointer projection and

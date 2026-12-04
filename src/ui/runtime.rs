@@ -89,6 +89,9 @@ pub struct Runtime {
     layout_dirty: bool,
     skins: bool,
     pub(super) native_monospace: bool,
+    pub(super) native_sans: bool,
+    pub(super) native_window_radius: u16,
+    pub(super) native_indicator_in: Option<String>,
     pub(super) native_flat: bool,
     pub(super) pane_border_pixels: u16,
     pub(super) native_font_size: u16,
@@ -120,6 +123,9 @@ impl Runtime {
             layout_dirty: true,
             skins: true,
             native_monospace: true,
+            native_sans: false,
+            native_window_radius: 0,
+            native_indicator_in: None,
             native_flat: false,
             pane_border_pixels: 2,
             native_font_size: 12,
@@ -148,6 +154,33 @@ impl Runtime {
     pub fn native_flat(&mut self, enabled: bool) {
         if self.native_flat != enabled {
             self.native_flat = enabled;
+            self.invalidate();
+        }
+    }
+    /// Draw proportional text in the bundled UI sans (Inter). Overrides
+    /// `native_monospace`; text marked monospace keeps the terminal font.
+    pub fn native_sans(&mut self, enabled: bool) {
+        if self.native_sans != enabled {
+            self.native_sans = enabled;
+            self.invalidate();
+        }
+    }
+    /// Round the outer corners of the application's frame by this many
+    /// pixels. The corners show the theme background, which matches the
+    /// terminal's. Give the root container padding of about half the radius
+    /// so the content clears the curve. Zero keeps square corners.
+    pub fn native_window_radius(&mut self, radius: u16) {
+        if self.native_window_radius != radius {
+            self.native_window_radius = radius;
+            self.invalidate();
+        }
+    }
+    /// Show the local GPU/CPU renderer indicator inside this custom view,
+    /// right-aligned and vertically centred, instead of over the frame's lower
+    /// right corner. Leave about 56 pixels free at the view's right edge.
+    pub fn native_indicator_in(&mut self, id: Option<&str>) {
+        if self.native_indicator_in.as_deref() != id {
+            self.native_indicator_in = id.map(str::to_owned);
             self.invalidate();
         }
     }

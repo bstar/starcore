@@ -425,6 +425,7 @@ impl Runtime {
             .visual
             .surface(viewport.width.max(1), viewport.height.max(1))
             .with_ui_text();
+        self.round_window(&mut surface);
         for p in &frame.placements {
             self.paint_native(&mut surface, &frame, p);
         }
@@ -432,13 +433,30 @@ impl Runtime {
         surface.validate()?;
         Ok(surface)
     }
+    /// The frame as a rounded rectangle on the theme background.
+    fn round_window(&self, surface: &mut Surface) {
+        let radius = self.native_window_radius;
+        if radius == 0 || surface.width < 2 * radius || surface.height < 2 * radius {
+            return;
+        }
+        let frame = std::mem::replace(&mut surface.background, self.theme.bg.to_hex());
+        surface.fill(
+            PixelRect::new(0, 0, surface.width, surface.height),
+            &frame,
+            radius,
+        );
+    }
     fn apply_typography(&self, surface: &mut Surface) {
-        if self.native_monospace {
+        let monospace = self.native_monospace && !self.native_sans;
+        if monospace || self.native_sans {
             surface.ui_font = false;
+        }
+        if self.native_sans {
+            surface.ui_sans = true;
         }
         for node in &mut surface.nodes {
             if let crate::native_surface::Primitive::Text { mono, size, .. } = node {
-                if self.native_monospace {
+                if monospace {
                     *mono = true;
                 }
                 if *size <= 12 {
@@ -1102,6 +1120,9 @@ impl Runtime {
                     .visual
                     .surface(bounds.width, bounds.height)
                     .with_ui_text();
+                if !modal {
+                    self.round_window(&mut surface);
+                }
                 if modal {
                     scene
                         .components
@@ -1199,6 +1220,15 @@ impl Runtime {
         };
         let frame = self.frame(dimensions)?.clone();
         scene.revision = frame.revision;
+        if !cells {
+            scene.indicator = self.native_indicator_in.as_deref().and_then(|id| {
+                frame
+                    .placements
+                    .iter()
+                    .find(|p| !p.modal && p.id.0 == id)
+                    .map(|p| PixelRect::new(p.body.x, p.body.y, p.body.width, p.body.height))
+            });
+        }
         use std::hash::{Hash, Hasher};
         let mut targets = std::collections::hash_map::DefaultHasher::new();
         for p in &frame.placements {

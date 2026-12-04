@@ -74,6 +74,13 @@ body baseline; explicit headlines retain their size. Cell fallback stays on the
 terminal grid. Applications must not substitute their own fonts or renderers.
 `with_bundled_ui_text()` explicitly selects fixed Liberation faces for artwork;
 it is not the fleet UI default. Font choice participates in the glyph cache.
+An application that wants proportional UI text, like a desktop chat app,
+returns `true` from `Application::native_sans` (or calls
+`Runtime::native_sans`): its native surfaces are then drawn in bundled Inter
+(`Surface::with_ui_sans`), and text marked `mono` keeps the terminal face.
+Because Inter ships with CORE, `terminal_graphics::text::ui_sans_width`
+measures exactly what the frontend draws, over SSH too; lay out wrapped and
+truncated text with it rather than a per-character estimate.
 Updating an SSH host does not update a running frontend: reconnect with the
 current display-side helper before comparing rendering across machines.
 A property field keeps its label, value, hover and hit target aligned; read-only

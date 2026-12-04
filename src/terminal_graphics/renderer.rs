@@ -1741,6 +1741,45 @@ mod backend_tests {
     }
 
     #[test]
+    fn an_application_can_seat_the_indicator_in_its_own_view() {
+        use super::super::protocol::{Scene, Viewport};
+        let base = Scene::from_buffer(
+            &crate::ratatui::buffer::Buffer::empty(crate::ratatui::layout::Rect::new(
+                0, 0, 100, 40,
+            )),
+            Viewport::default(),
+            1,
+        );
+        let scene = Scene {
+            viewport: Viewport {
+                width: 128,
+                height: 64,
+                ..Viewport::default()
+            },
+            indicator: Some(crate::native_surface::PixelRect::new(0, 0, 128, 40)),
+            ..base
+        };
+        let mut painter = super::super::native::Painter::new();
+        let reference = painter.render_with_canvases(&scene, &[]).unwrap();
+        painter.show_backend = true;
+        let labeled = painter.render_with_canvases(&scene, &[]).unwrap();
+        // Right-aligned 8 px inside the view and centred in its height.
+        for (x, y, pixel) in labeled.enumerate_pixels() {
+            if !(76..118).contains(&x) || !(12..28).contains(&y) {
+                assert_eq!(pixel, reference.get_pixel(x, y), "Indicator left its view");
+            }
+        }
+        assert_eq!(labeled.get_pixel(80, 18).0, [143, 168, 199, 255]);
+        // A view too small for it falls back to the corner.
+        let small = Scene {
+            indicator: Some(crate::native_surface::PixelRect::new(0, 0, 40, 10)),
+            ..scene
+        };
+        let labeled = painter.render_with_canvases(&small, &[]).unwrap();
+        assert_eq!(labeled.get_pixel(88, 52).0, [143, 168, 199, 255]);
+    }
+
+    #[test]
     fn renderer_indicator_is_composited_once_after_modal_layers() {
         use super::super::{
             placement::Placement,

@@ -31,6 +31,7 @@ pub mod protocol;
 pub mod renderer;
 pub mod terminal_cells;
 pub mod terminal_theme;
+pub mod text;
 pub use crate::native_surface as surface;
 #[cfg(unix)]
 pub mod session;

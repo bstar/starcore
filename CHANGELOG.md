@@ -8,6 +8,22 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ## [Unreleased]
 
+### Added
+
+- A proportional UI face. CORE now bundles Inter (Regular and SemiBold, SIL
+  Open Font License, `assets/fonts/Inter-LICENSE.txt`). A surface with
+  `Surface::ui_sans` (`with_ui_sans()`) draws its text in Inter, SemiBold for
+  bold; text marked `mono` keeps the terminal face.
+- `Application::native_sans` and `Runtime::native_sans` turn that on for every
+  native surface an application or the hosted UI draws. It takes precedence
+  over `native_monospace`.
+- `terminal_graphics::text::ui_sans_width(text, size, bold)` measures a line as
+  a `ui_sans` surface draws it, emoji included, so applications can wrap and
+  truncate proportional text exactly. The face is bundled, so the measurement
+  matches the frontend locally and over SSH.
+- `Application::native_window_radius` and `Runtime::native_window_radius` round
+  the outer corners of the native frame onto the theme background.
+
 ## [0.27.0] - 2026-12-03
 
 ### Added

@@ -51,6 +51,22 @@ pub trait Application: super::content::Content {
     fn native_monospace(&self) -> bool {
         true
     }
+    /// Draw proportional text in the bundled UI sans (Inter), close to macOS,
+    /// instead of the terminal font. Text marked monospace keeps the terminal
+    /// font. Measure text for layout with `terminal_graphics::text::ui_sans_width`.
+    fn native_sans(&self) -> bool {
+        false
+    }
+    /// Round the outer corners of the native frame by this many pixels; see
+    /// `Runtime::native_window_radius`.
+    fn native_window_radius(&self) -> u16 {
+        0
+    }
+    /// The custom view that holds the GPU/CPU renderer indicator; see
+    /// `Runtime::native_indicator_in`. None keeps it in the frame's corner.
+    fn native_indicator_in(&self) -> Option<String> {
+        None
+    }
     /// Stateful domain chords can consume a key before standard editing/navigation.
     /// Releases are filtered by the host. Ordinary shortcuts belong in commands.
     fn intercept_key(&mut self, _key: KeyEvent) -> bool {
@@ -142,6 +158,9 @@ impl<A: Application> Host<A> {
     pub fn new(app: A, theme: Theme) -> anyhow::Result<Self> {
         let mut ui = Runtime::new(app.view(), Registry::new(app.commands())?, theme)?;
         ui.native_monospace(app.native_monospace());
+        ui.native_sans(app.native_sans());
+        ui.native_window_radius(app.native_window_radius());
+        ui.native_indicator_in(app.native_indicator_in().as_deref());
         ui.native_flat(app.native_flat());
         ui.native_pane_border_pixels(app.native_pane_border_pixels());
         ui.native_font_size(app.native_font_size());
@@ -191,6 +210,11 @@ impl<A: Application> Host<A> {
     }
     fn refresh(&mut self) {
         self.ui.native_monospace(self.app.native_monospace());
+        self.ui.native_sans(self.app.native_sans());
+        self.ui
+            .native_window_radius(self.app.native_window_radius());
+        self.ui
+            .native_indicator_in(self.app.native_indicator_in().as_deref());
         self.ui.native_flat(self.app.native_flat());
         self.ui
             .native_pane_border_pixels(self.app.native_pane_border_pixels());

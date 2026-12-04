@@ -13,6 +13,16 @@ use super::canvas::Canvas as Pixmap;
 use super::protocol::{Component, ImageScale, Rect, Scene};
 use crate::image::{ImageDecoder as _, RgbaImage};
 
+/// Inter, the UI sans: a close match for the system fonts of macOS and iOS,
+/// bundled so text measures the same in the application and the frontend.
+pub(crate) const UI_SANS: &str = "Inter";
+pub(crate) const UI_SANS_FONTS: [&[u8]; 2] = [
+    include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
+];
+/// Bold UI sans text is semibold, as on macOS.
+pub(crate) const UI_SANS_BOLD: Weight = Weight::SEMIBOLD;
+
 const FONTS: [&[u8]; 4] = [
     include_bytes!("../../assets/fonts/LiberationSans-Regular.ttf"),
     include_bytes!("../../assets/fonts/LiberationSans-Bold.ttf"),
@@ -28,6 +38,7 @@ struct TextKey {
     bold: bool,
     mono: bool,
     ui_font: bool,
+    ui_sans: bool,
 }
 #[derive(Clone, Copy)]
 struct TextStyle<'a> {
@@ -53,6 +64,7 @@ pub(super) struct Painter {
     pub(super) gpu: Option<super::gpu::Gpu>,
     pub(super) show_backend: bool,
     ui_font: bool,
+    ui_sans: bool,
     terminal_font: Option<f32>,
     terminal_grid: Option<f32>,
     terminal_symbols: HashSet<usize>,
@@ -311,7 +323,7 @@ fn resolve_font(db: &cosmic_text::fontdb::Database, requested: Option<&str>) -> 
 
 fn font_database() -> cosmic_text::fontdb::Database {
     let mut db = cosmic_text::fontdb::Database::new();
-    for bytes in FONTS {
+    for bytes in FONTS.into_iter().chain(UI_SANS_FONTS) {
         db.load_font_data(bytes.to_vec());
     }
     if std::env::var("STAR_GRAPHICS_SYSTEM_FONTS").as_deref() != Ok("0") {
@@ -346,7 +358,7 @@ fn emoji_family(db: &cosmic_text::fontdb::Database) -> Option<String> {
 /// Split text into runs, marking emoji-presentation sequences: pictographs
 /// that default to emoji, anything followed by VS16, keycaps, flags, and the
 /// ZWJ, modifier and tag characters that extend them.
-fn emoji_spans(text: &str) -> Vec<(std::ops::Range<usize>, bool)> {
+pub(crate) fn emoji_spans(text: &str) -> Vec<(std::ops::Range<usize>, bool)> {
     fn wide(c: char) -> bool {
         matches!(u32::from(c),
             0x1F000..=0x1FAFF | 0x2614..=0x2615 | 0x2648..=0x2653 | 0x267F | 0x2693 | 0x26A1
@@ -553,9 +565,11 @@ impl Painter {
                     &surface.background,
                 );
                 let previous = std::mem::replace(&mut self.ui_font, surface.ui_font);
+                let sans = std::mem::replace(&mut self.ui_sans, surface.ui_sans);
                 let result =
                     self.surface_nodes(&mut raster, surface, [0., 0., width as f32, height as f32]);
                 self.ui_font = previous;
+                self.ui_sans = sans;
                 result?;
                 self.surface_rasters += 1;
                 canvas.draw_pixmap(
@@ -586,8 +600,10 @@ impl Painter {
         }
         fill(canvas, area, &surface.background);
         let previous = std::mem::replace(&mut self.ui_font, surface.ui_font);
+        let sans = std::mem::replace(&mut self.ui_sans, surface.ui_sans);
         let result = self.surface_nodes(canvas, surface, area);
         self.ui_font = previous;
+        self.ui_sans = sans;
         self.surface_rasters += 1;
         result
     }
@@ -951,6 +967,7 @@ impl Painter {
             gpu: None,
             show_backend: false,
             ui_font: false,
+            ui_sans: false,
             terminal_font: None,
             terminal_grid: None,
             terminal_symbols: HashSet::new(),
@@ -1105,6 +1122,7 @@ impl Painter {
             bold,
             mono,
             ui_font: self.ui_font,
+            ui_sans: self.ui_sans && !mono,
         };
         let fonts = &mut self.fonts;
         let cache_bytes = &mut self.text_bytes;
@@ -1113,19 +1131,27 @@ impl Painter {
             *cache_bytes += key.text.len();
             let mut b = Buffer::new(fonts, Metrics::new(size, line_height));
             b.set_wrap(fonts, Wrap::None);
-            let attrs = Attrs::new()
-                .family(if key.ui_font {
-                    Family::Name(if mono {
-                        "Liberation Mono"
-                    } else {
-                        "Liberation Sans"
-                    })
-                } else if mono {
-                    Family::Monospace
+            let attrs = if key.ui_sans {
+                Attrs::new().family(Family::Name(UI_SANS)).weight(if bold {
+                    UI_SANS_BOLD
                 } else {
-                    Family::SansSerif
+                    Weight::NORMAL
                 })
-                .weight(if bold { Weight::BOLD } else { Weight::NORMAL });
+            } else {
+                Attrs::new()
+                    .family(if key.ui_font {
+                        Family::Name(if mono {
+                            "Liberation Mono"
+                        } else {
+                            "Liberation Sans"
+                        })
+                    } else if mono {
+                        Family::Monospace
+                    } else {
+                        Family::SansSerif
+                    })
+                    .weight(if bold { Weight::BOLD } else { Weight::NORMAL })
+            };
             let spans = emoji_spans(&key.text);
             match emoji.as_deref() {
                 Some(family) if spans.iter().any(|(_, e)| *e) => {
@@ -1481,7 +1507,11 @@ impl Painter {
         RgbaImage::from_raw(base.width(), base.height(), pixels).context("Overlay output")
     }
 
-    fn backend_indicator(&mut self, frame: &mut RgbaImage) -> Result<()> {
+    fn backend_indicator(
+        &mut self,
+        frame: &mut RgbaImage,
+        within: Option<crate::native_surface::PixelRect>,
+    ) -> Result<()> {
         if !self.show_backend || frame.width() < 64 || frame.height() < 32 {
             return Ok(());
         }
@@ -1531,18 +1561,28 @@ impl Painter {
             }
         }
         let badge = RgbaImage::from_raw(44, 18, pixels).context("Renderer indicator pixels")?;
-        crate::image::imageops::overlay(
-            frame,
-            &badge,
-            i64::from(frame.width() - 44),
-            i64::from(frame.height() - 18),
-        );
+        // Inside the application's chosen view when it fits, 8 px from its
+        // right edge; otherwise the frame's corner.
+        let (x, y) = within
+            .filter(|r| {
+                r.width >= 52
+                    && r.height >= 18
+                    && u32::from(r.x) + u32::from(r.width) <= frame.width()
+                    && u32::from(r.y) + u32::from(r.height) <= frame.height()
+            })
+            .map_or((frame.width() - 44, frame.height() - 18), |r| {
+                (
+                    u32::from(r.x + r.width) - 52,
+                    u32::from(r.y) + (u32::from(r.height) - 16) / 2,
+                )
+            });
+        crate::image::imageops::overlay(frame, &badge, i64::from(x), i64::from(y));
         Ok(())
     }
 
     pub fn render(&mut self, scene: &Scene) -> Result<RgbaImage> {
         let mut frame = self.render_layers(scene)?;
-        self.backend_indicator(&mut frame)?;
+        self.backend_indicator(&mut frame, scene.indicator)?;
         Ok(frame)
     }
 
@@ -1676,7 +1716,7 @@ impl Painter {
                 }
             }
         }
-        self.backend_indicator(&mut frame)?;
+        self.backend_indicator(&mut frame, scene.indicator)?;
         Ok(frame)
     }
 
@@ -3232,6 +3272,40 @@ mod tests {
     }
 
     #[test]
+    fn ui_sans_text_is_drawn_at_the_measured_width() {
+        let mut painter = Painter::with_font(super::super::font::Font {
+            name: Some("Liberation Mono".into()),
+            pixels: Some(15.),
+            cell: Some((9, 20)),
+        });
+        painter.font_factor = 1.;
+        painter.ui_sans = true;
+        let mut canvas = Pixmap::new(400, 30).unwrap();
+        for bold in [false, true] {
+            painter.text(
+                &mut canvas,
+                "Proportional text",
+                [0., 0., 400., 30.],
+                TextStyle {
+                    size: 16.,
+                    color: "#ffffff",
+                    bold,
+                    mono: false,
+                    ellipsis: false,
+                    centered: false,
+                    right: false,
+                },
+            );
+        }
+        for (key, buffer) in &painter.text {
+            assert!(key.ui_sans);
+            let drawn = buffer.layout_runs().next().unwrap().line_w;
+            let measured = super::super::text::ui_sans_width(&key.text, 16., key.bold);
+            assert!((drawn - measured).abs() < 0.01, "{drawn} {measured}");
+        }
+    }
+
+    #[test]
     fn terminal_font_size_applies_to_both_cell_and_surface_text() {
         let mut painter = Painter::with_font(super::super::font::Font {
             name: Some("Liberation Mono".into()),
@@ -3285,6 +3359,7 @@ mod tests {
             placements: vec![],
             resize_handles: vec![],
             pointer_regions: vec![],
+            indicator: None,
             components: vec![],
         }
     }

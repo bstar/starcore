@@ -59,7 +59,8 @@ This preserves light strokes on dark themes without making every label bold.
 Kitty’s custom contrast settings and FreeType/CoreText hinting are not replicated. Terminal font zoom follows
 cell-size changes; a changed font family takes effect on reattachment.
 Bundled Liberation fonts provide startup without a required font installation. Their SIL Open Font License is included
-in `assets/fonts/LICENSE`. Installed fonts provide Unicode fallback on Linux
+in `assets/fonts/LICENSE`; bundled Inter, the optional proportional UI face,
+is under the same license in `assets/fonts/Inter-LICENSE.txt`. Installed fonts provide Unicode fallback on Linux
 and macOS. `STAR_GRAPHICS_SYSTEM_FONTS=0` disables discovery for reproducible
 font tests; scripts needing CJK or emoji should leave discovery enabled.
 Fallback coverage depends on installed fonts.

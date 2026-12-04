@@ -489,6 +489,54 @@ mod tests {
         Theme::resolve(&ThemeFile::parse(BUILTINS[0].toml).unwrap())
     }
     #[test]
+    fn a_window_radius_rounds_the_frame_onto_the_theme_background() {
+        let view = View::new(Node::button("burn", "open").height(Size::fixed(2)));
+        let mut ui = Runtime::new(view, registry(), theme()).unwrap();
+        let square = ui.render_surface(Viewport::graphics(320, 192)).unwrap();
+        ui.native_window_radius(18);
+        let round = ui.render_surface(Viewport::graphics(320, 192)).unwrap();
+        assert_eq!(round.background, theme().bg.to_hex());
+        assert!(matches!(
+            &round.nodes[0],
+            crate::native_surface::Primitive::Fill { rect, color, radius: 18 }
+                if rect.width == 320 && rect.height == 192 && *color == square.background
+        ));
+    }
+
+    #[cfg(feature = "terminal-graphics")]
+    #[test]
+    fn the_renderer_indicator_follows_the_named_view() {
+        let view = View::new(Node::column(
+            "root",
+            vec![
+                Node::label("top", "content").height(Size::fill(1)),
+                Node::label("bar", "status").height(Size::fixed(1)),
+            ],
+        ));
+        let mut ui = Runtime::new(view, registry(), theme()).unwrap();
+        let viewport = crate::terminal_graphics::Viewport {
+            columns: 40,
+            rows: 8,
+            width: 320,
+            height: 192,
+            generation: 1,
+        };
+        assert_eq!(ui.render_scene(viewport, false).unwrap().indicator, None);
+        ui.native_indicator_in(Some("bar"));
+        let at = ui
+            .render_scene(viewport, false)
+            .unwrap()
+            .indicator
+            .expect("placed in the view");
+        assert!(
+            at.y > 96 && at.y + at.height <= 192 && at.width > 200,
+            "{at:?}"
+        );
+        ui.native_indicator_in(Some("missing"));
+        assert_eq!(ui.render_scene(viewport, false).unwrap().indicator, None);
+    }
+
+    #[test]
     fn action_colors_and_larger_icons_refresh_without_replacing_the_layout() {
         use crate::{native_surface::Primitive, theme::color::Rgb};
         let orange = Rgb::new(254, 128, 25);
