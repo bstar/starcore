@@ -7,6 +7,15 @@ both Linux and macOS and the repository is the only thing every session sees.
 This is the only notes file of its kind here. Do not add a second one beside
 it under another name; everything that reads such a file reads `AGENTS.md`.
 
+## Commits
+
+Commit each change on `main` once it builds and its tests pass, and push it.
+One commit is one logical change: a feature, a fix, a refactor, a docs update,
+a dependency bump. Work that spans several of these is several commits, staged
+by path and made as each part is done, not at the end of a session. Do not leave
+tested work uncommitted or unpushed between sessions, and never make empty or
+filler commits. Work that does not build or pass its tests stays uncommitted.
+
 ## Public framework and four reference consumers
 
 STAR/CORE is being prepared as a public framework for native terminal apps.
