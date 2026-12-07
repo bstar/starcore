@@ -8,6 +8,8 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ## [Unreleased]
 
+## [0.25.5] - 2026-12-06
+
 ### Fixed
 
 - Movie frames are released on a steady timeline instead of the moment the
