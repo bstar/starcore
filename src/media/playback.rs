@@ -1,6 +1,7 @@
 //! Local decoding, bounded frame scheduling and audio on the presentation machine.
 use super::*;
 mod clock;
+mod pacing;
 use av::{codec, format, frame, media};
 use clock::AudioClock;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -711,6 +712,9 @@ impl FrameClock {
     }
 }
 
+/// Frames are released this far ahead of audio to cover presentation latency.
+const PRESENT_LEAD_SECONDS: f64 = 0.002;
+
 fn schedule_frames(
     queue: Receiver<Frame>,
     show: Sender<Frame>,
@@ -720,6 +724,8 @@ fn schedule_frames(
     start: f64,
 ) {
     let mut clock = FrameClock::new(Instant::now());
+    let mut timeline = pacing::Timeline::default();
+    let mut cadence = pacing::Cadence::default();
     let mut first = None;
     let mut last_audio_samples = 0;
     let mut audio_progress = Instant::now();
@@ -742,6 +748,8 @@ fn schedule_frames(
         if first == Some(f.seconds) && c.position_ms.load(Ordering::Relaxed) == 0 {
             clock.base = Instant::now();
         }
+        let mut observed = false;
+        let presented = cadence.smooth(f.seconds);
         loop {
             if c.cancelled.load(Ordering::Relaxed) {
                 return;
@@ -751,9 +759,11 @@ fn schedule_frames(
                 std::thread::sleep(Duration::from_millis(10));
                 audio_progress = Instant::now();
                 clock.base += t.elapsed();
+                timeline.reset();
+                observed = false;
                 continue;
             }
-            let target = Duration::from_secs_f64((f.seconds - origin).max(0.0));
+            let target = Duration::from_secs_f64((presented - origin).max(0.0));
             let samples = c.audio_samples.load(Ordering::Relaxed);
             if samples != last_audio_samples {
                 last_audio_samples = samples;
@@ -775,12 +785,29 @@ fn schedule_frames(
                 } else {
                     0.0
                 };
-            if (audio_active && effective_audio + 0.002 >= f.seconds)
-                || (!audio_active && clock.base.elapsed() >= target)
-            {
+            // Release at a precise deadline rather than polling: polling
+            // the callback-anchored audio clock passes its jitter into frame
+            // spacing (see `pacing`).
+            let now = Instant::now();
+            let due = if audio_active {
+                if observed {
+                    timeline.check(effective_audio, now);
+                } else {
+                    timeline.observe(effective_audio, now);
+                    observed = true;
+                }
+                timeline
+                    .deadline(presented - PRESENT_LEAD_SECONDS)
+                    .unwrap_or(now)
+            } else {
+                timeline.reset();
+                clock.base + target
+            };
+            if now >= due {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(2));
+            // Bounded so cancellation, pause and resyncs are still noticed.
+            std::thread::sleep((due - now).min(Duration::from_millis(10)));
         }
         tracing::trace!(seconds = f.seconds, "Video frame scheduled");
         c.position_ms.store(

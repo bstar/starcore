@@ -24,6 +24,18 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 - `Application::native_window_radius` and `Runtime::native_window_radius` round
   the outer corners of the native frame onto the theme background.
 
+### Fixed
+
+- Movie frames are released on a steady timeline instead of the moment the
+  audio clock passes them. The audio clock is anchored to callback times and
+  carried about a millisecond of jitter into frame spacing; frames now follow
+  a monotonic timeline slewed gradually toward audio, re-anchoring only after
+  seeks, pauses or underruns. Timestamps rounded by the container (Matroska's
+  1 ms ticks turn 23.976 fps into 41/42 ms steps) are presented at their true
+  cadence. On a 144 Hz display 24p frames now hold a steady six refreshes,
+  where about one in seven previously held five or seven, visible as judder
+  in pans.
+
 ## [0.27.0] - 2026-12-03
 
 ### Added
