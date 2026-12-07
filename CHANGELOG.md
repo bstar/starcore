@@ -10,6 +10,12 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ### Added
 
+- `client::run_terminal_socket_with_notices` runs a terminal-socket frontend
+  with a notices callback, so it can send the host work finished outside an
+  input event (STAR/FLUX sends files pasted on the presenting computer).
+- A frontend's event callback can answer a paste, as it already could a key
+  press: its input goes in place of `Input::Paste`. Callbacks that return
+  `None` for pastes are unchanged.
 - A proportional UI face. CORE now bundles Inter (Regular and SemiBold, SIL
   Open Font License, `assets/fonts/Inter-LICENSE.txt`). A surface with
   `Surface::ui_sans` (`with_ui_sans()`) draws its text in Inter, SemiBold for

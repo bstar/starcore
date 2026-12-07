@@ -668,6 +668,18 @@ pub fn run_terminal_socket_with_options(
     custom: fn(&Event) -> Option<Input>,
     options: PresentationOptions,
 ) -> Result<()> {
+    run_terminal_socket_with_notices(path, custom, || None, options)
+}
+
+/// As `run_terminal_socket_with_options`, sending each message `notices`
+/// returns to the host as `Input::Notice`, one per frame, so a frontend can
+/// send work it finishes outside an input event, such as a file it read.
+pub fn run_terminal_socket_with_notices(
+    path: &std::path::Path,
+    custom: fn(&Event) -> Option<Input>,
+    notices: fn() -> Option<String>,
+    options: PresentationOptions,
+) -> Result<()> {
     let launch = Launch {
         executable: String::new(),
         host: None,
@@ -682,7 +694,7 @@ pub fn run_terminal_socket_with_options(
         custom,
         true,
         Some(path),
-        || None,
+        notices,
         options,
         None,
         None,
@@ -2122,7 +2134,8 @@ fn run_impl_with(
                             input = None;
                         }
                     }
-                    Event::Paste(text) => input = Some(Input::Paste { text }),
+                    // A callback that answers a paste handles it, as for keys.
+                    Event::Paste(text) if input.is_none() => input = Some(Input::Paste { text }),
                     Event::FocusLost => {
                         desktop_pointer_position = None;
                         window.pointer_hidden(false);
