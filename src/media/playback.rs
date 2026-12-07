@@ -523,7 +523,33 @@ struct Audio {
     ctrl: Arc<Controls>,
     rate: u32,
     channels: usize,
+    /// Device channel `i` takes FFmpeg channel `order[i]`.
+    order: &'static [usize],
 }
+
+/// FFmpeg lays out its default 5.1 and 7.1 as FL FR FC LFE BL BR [SL SR].
+/// ALSA, and PipeWire behind it, read six and eight channels as
+/// FL FR RL RR FC LFE [SL SR]: without reordering, the centre (dialogue) is
+/// played as rear-left and the LFE as rear-right, and a stereo downmix puts
+/// speech in the left ear alone. CPAL reports no channel map, so only counts
+/// whose ALSA order is fixed are used; others fall back to a supported count
+/// and FFmpeg remixes. CoreAudio and WASAPI use FFmpeg's (WAVE) order.
+fn device_order(channels: u16) -> Option<&'static [usize]> {
+    const IDENTITY: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
+    if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+        match channels {
+            1 | 2 => Some(&IDENTITY[..channels as usize]),
+            6 => Some(&[0, 1, 4, 5, 2, 3]),
+            8 => Some(&[0, 1, 4, 5, 2, 3, 6, 7]),
+            _ => None,
+        }
+    } else {
+        (1..=8)
+            .contains(&channels)
+            .then(|| &IDENTITY[..channels as usize])
+    }
+}
+
 impl Audio {
     fn open(
         decoder: &codec::decoder::Audio,
@@ -536,7 +562,7 @@ impl Audio {
         let preferred = device.default_output_config()?;
         let supported = device
             .supported_output_configs()?
-            .filter(|c| c.channels() <= 8)
+            .filter(|c| device_order(c.channels()).is_some())
             .map(|c| {
                 let rate = decoder
                     .rate()
@@ -555,7 +581,8 @@ impl Audio {
         let config = supported.config();
         let channels = config.channels as usize;
         let rate = config.sample_rate.0;
-        anyhow::ensure!(channels <= 8, "Unsupported audio device channel count");
+        let order =
+            device_order(config.channels).context("Unsupported audio device channel count")?;
         let capacity = rate as usize / 2;
         let (producer, ring) = rtrb::RingBuffer::new(capacity);
         let consumer = AudioConsumer {
@@ -611,6 +638,7 @@ impl Audio {
             ctrl,
             rate,
             channels,
+            order,
         })
     }
     fn drain(
@@ -638,9 +666,10 @@ impl Audio {
             self.resample.run(&f, &mut out)?;
             let bytes = &out.data(0)[..out.samples() * out.channels() as usize * 4];
             for channel_bytes in bytes.chunks_exact(self.channels * 4) {
+                let source = channel_bytes.as_chunks::<4>().0;
                 let mut sample = [0.0; 8];
-                for (i, b) in channel_bytes.as_chunks::<4>().0.iter().enumerate() {
-                    sample[i] = f32::from_ne_bytes(*b);
+                for (slot, &from) in sample.iter_mut().zip(self.order) {
+                    *slot = f32::from_ne_bytes(source[from]);
                 }
                 loop {
                     if self.ctrl.cancelled.load(Ordering::Relaxed) {
@@ -827,6 +856,26 @@ fn schedule_frames(
 #[cfg(test)]
 mod clock_tests {
     use super::*;
+
+    #[test]
+    fn surround_reaches_alsa_in_its_channel_order() {
+        // FFmpeg 5.1: FL FR FC LFE BL BR. ALSA: FL FR RL RR FC LFE.
+        let ffmpeg = ["FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR"];
+        let place = |n| -> Vec<&str> {
+            device_order(n)
+                .unwrap()
+                .iter()
+                .map(|&i| ffmpeg[i])
+                .collect()
+        };
+        assert_eq!(place(2), ["FL", "FR"]);
+        if cfg!(target_os = "linux") {
+            assert_eq!(place(6), ["FL", "FR", "BL", "BR", "FC", "LFE"]);
+            assert_eq!(place(8), ["FL", "FR", "BL", "BR", "FC", "LFE", "SL", "SR"]);
+            // No fixed ALSA order: let FFmpeg remix to a count that has one.
+            assert!(device_order(3).is_none() && device_order(4).is_none());
+        }
+    }
     #[test]
     fn preview_resize_restores_source_detail_without_reopening_playback() {
         let root = tempfile::tempdir().unwrap();
