@@ -8,13 +8,17 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ## [Unreleased]
 
-## [0.25.5] - 2026-12-06
+## [0.25.6] - 2026-12-06
 
 ### Fixed
 
 - Surround movie audio reaches ALSA/PipeWire in ALSA's channel order. 5.1 and
   7.1 were sent in FFmpeg's order, so the centre (dialogue) played as
   rear-left and a stereo downmix put speech in the left ear alone.
+
+## [0.25.5] - 2026-12-06
+
+### Fixed
 
 - Movie frames are released on a steady timeline instead of the moment the
   audio clock passes them. The audio clock is anchored to callback times and
