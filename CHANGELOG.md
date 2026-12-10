@@ -8,6 +8,15 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ## [Unreleased]
 
+## [0.25.7] - 2026-12-10
+
+### Added
+
+- `Scene.indicator` places the local renderer's GPU/CPU badge: right-aligned
+  and vertically centred in the rectangle it names, so an application can seat
+  it in its own status bar. `None` keeps it in the frame's lower right corner.
+  Backported from main; a `Scene` built as a struct literal needs the field.
+
 ## [0.25.6] - 2026-12-06
 
 ### Fixed
