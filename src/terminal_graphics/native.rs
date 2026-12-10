@@ -1384,7 +1384,11 @@ impl Painter {
         RgbaImage::from_raw(base.width(), base.height(), pixels).context("Overlay output")
     }
 
-    fn backend_indicator(&mut self, frame: &mut RgbaImage) -> Result<()> {
+    fn backend_indicator(
+        &mut self,
+        frame: &mut RgbaImage,
+        within: Option<crate::native_surface::PixelRect>,
+    ) -> Result<()> {
         if !self.show_backend || frame.width() < 64 || frame.height() < 32 {
             return Ok(());
         }
@@ -1434,18 +1438,28 @@ impl Painter {
             }
         }
         let badge = RgbaImage::from_raw(44, 18, pixels).context("Renderer indicator pixels")?;
-        crate::image::imageops::overlay(
-            frame,
-            &badge,
-            i64::from(frame.width() - 44),
-            i64::from(frame.height() - 18),
-        );
+        // Inside the application's chosen view when it fits, 8 px from its
+        // right edge; otherwise the frame's corner.
+        let (x, y) = within
+            .filter(|r| {
+                r.width >= 52
+                    && r.height >= 18
+                    && u32::from(r.x) + u32::from(r.width) <= frame.width()
+                    && u32::from(r.y) + u32::from(r.height) <= frame.height()
+            })
+            .map_or((frame.width() - 44, frame.height() - 18), |r| {
+                (
+                    u32::from(r.x) + u32::from(r.width) - 52,
+                    u32::from(r.y) + (u32::from(r.height) - 16) / 2,
+                )
+            });
+        crate::image::imageops::overlay(frame, &badge, i64::from(x), i64::from(y));
         Ok(())
     }
 
     pub fn render(&mut self, scene: &Scene) -> Result<RgbaImage> {
         let mut frame = self.render_layers(scene)?;
-        self.backend_indicator(&mut frame)?;
+        self.backend_indicator(&mut frame, scene.indicator)?;
         Ok(frame)
     }
 
@@ -1579,7 +1593,7 @@ impl Painter {
                 }
             }
         }
-        self.backend_indicator(&mut frame)?;
+        self.backend_indicator(&mut frame, scene.indicator)?;
         Ok(frame)
     }
 
@@ -3188,6 +3202,7 @@ mod tests {
             placements: vec![],
             resize_handles: vec![],
             pointer_regions: vec![],
+            indicator: None,
             components: vec![],
         }
     }

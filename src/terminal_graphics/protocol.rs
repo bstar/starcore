@@ -224,6 +224,11 @@ pub struct Scene {
     /// Logical clickable regions for local hand-pointer feedback.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pointer_regions: Vec<Rect>,
+    /// Where the local renderer indicator (GPU/CPU) goes, in physical pixels:
+    /// right-aligned and vertically centred in this rectangle. `None` puts it
+    /// in the frame's lower right corner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indicator: Option<crate::native_surface::PixelRect>,
 }
 impl Scene {
     pub fn from_buffer(
@@ -314,11 +319,13 @@ impl Scene {
             placements: vec![],
             resize_handles: vec![],
             pointer_regions: vec![],
+            indicator: None,
         }
     }
     pub fn same_content(&self, other: &Self) -> bool {
         self.resize_handles == other.resize_handles
             && self.pointer_regions == other.pointer_regions
+            && self.indicator == other.indicator
             && self.interaction == other.interaction
             && self.scroll_interaction == other.scroll_interaction
             && self.viewport == other.viewport
@@ -797,6 +804,7 @@ mod tests {
             placements: vec![],
             resize_handles: vec![],
             pointer_regions: vec![],
+            indicator: None,
         };
         let pointer = |action: &str| Input::Pointer {
             pixel: None,
@@ -839,6 +847,7 @@ mod tests {
             placements: vec![],
             resize_handles: vec![],
             pointer_regions: vec![],
+            indicator: None,
         };
         let mut admission = Admission::default();
         admission.target(9, 1, 4);
