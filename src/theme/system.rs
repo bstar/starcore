@@ -1,7 +1,10 @@
 //! Following the system theme.
 //!
-//! Checked in order of how specific the source is. Stylix comes first because
-//! it is the one that actually tracks a user's choice across the whole desktop.
+//! Checked in order of how specific the source is. A period desktop that
+//! describes itself (nextwm; see [`super::desktop`]) comes first: it is what
+//! the program is actually drawn on, and it names a whole theme, chrome
+//! included, not only a palette. Stylix comes next because it is the one that
+//! actually tracks a user's choice across the whole desktop.
 //! Omarchy comes next: it rewrites the active theme's `colors.toml` on every
 //! theme switch, so reading it again follows the switch. COSMIC's own config
 //! is the fallback for a COSMIC user running neither.
@@ -9,10 +12,14 @@
 use std::path::PathBuf;
 
 use super::base16::{self, Base16Scheme};
+use super::color::Rgb;
+use super::schema::{ThemeFile, Variant};
 
 /// Where a detected system scheme came from, for reporting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
+    /// The running desktop's scheme, by its own name for it.
+    Desktop(String),
     Stylix(PathBuf),
     Omarchy(PathBuf),
     Cosmic,
@@ -22,12 +29,40 @@ pub enum Source {
 impl std::fmt::Display for Source {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Source::Desktop(s) => write!(f, "desktop ({s})"),
             Source::Stylix(p) => write!(f, "stylix ({})", p.display()),
             Source::Omarchy(p) => write!(f, "omarchy ({})", p.display()),
             Source::Cosmic => f.write_str("cosmic"),
             Source::None => f.write_str("none"),
         }
     }
+}
+
+/// The running desktop's theme, when it names one shipped here.
+fn desktop() -> Option<(ThemeFile, String)> {
+    let d = super::desktop::current()?;
+    let id = if d.theme.is_empty() {
+        d.chrome()?.theme()
+    } else {
+        d.theme.as_str()
+    };
+    let b = super::BUILTINS.iter().find(|b| b.id == id)?;
+    Some((ThemeFile::parse(b.toml).ok()?, d.scheme))
+}
+
+/// A theme file's base16 table as a scheme, for callers that compare
+/// palettes to notice a change.
+fn scheme_of(file: &ThemeFile) -> Option<Base16Scheme> {
+    let table = toml::Table::try_from(file.base16.as_ref()?).ok()?;
+    let colors = table
+        .iter()
+        .filter_map(|(k, v)| Some((k.to_ascii_lowercase(), Rgb::parse_hex(v.as_str()?).ok()?)))
+        .collect();
+    Some(Base16Scheme {
+        name: Some(file.meta.id.clone()),
+        author: None,
+        colors,
+    })
 }
 
 fn home() -> Option<PathBuf> {
@@ -121,6 +156,9 @@ fn omarchy() -> Option<(Base16Scheme, Option<bool>, PathBuf)> {
 /// the base16 lightness ends are read. An Omarchy theme declares its own mode,
 /// which wins when its palette is the one in use.
 pub fn prefers_dark() -> bool {
+    if let Some((file, _)) = desktop() {
+        return file.meta.variant == Variant::Dark;
+    }
     if !stylix_candidates().iter().any(|p| p.is_file()) {
         if let Some((_, Some(dark), _)) = omarchy() {
             return dark;
@@ -138,6 +176,9 @@ pub fn prefers_dark() -> bool {
 
 /// Find the system's base16 scheme, if there is one.
 pub fn detect() -> (Option<Base16Scheme>, Source) {
+    if let Some((scheme, name)) = desktop().and_then(|(f, n)| Some((scheme_of(&f)?, n))) {
+        return (Some(scheme), Source::Desktop(name));
+    }
     for path in stylix_candidates() {
         if !path.is_file() {
             continue;
@@ -161,6 +202,10 @@ pub fn detect() -> (Option<Base16Scheme>, Source) {
 /// roles out of it, and handing back one application's struct would mean the
 /// other could not follow the desktop at all.
 pub fn theme() -> Option<(super::schema::ThemeFile, Source)> {
+    // The desktop's own theme whole, so its chrome comes along.
+    if let Some((file, name)) = desktop() {
+        return Some((file, Source::Desktop(name)));
+    }
     let (scheme, source) = detect();
     let scheme = scheme?;
     let variant = if prefers_dark() { "dark" } else { "light" };
@@ -239,6 +284,20 @@ bright_red = "#e64553"
         let (scheme, dark) = parse_omarchy("background = \"#000000\"\nnot toml [");
         assert!(!scheme.is_complete());
         assert_eq!(dark, None);
+    }
+
+    #[test]
+    fn every_desktop_theme_gives_a_complete_scheme() {
+        for &c in super::super::desktop::Chrome::ALL {
+            let b = super::super::BUILTINS
+                .iter()
+                .find(|b| b.id == c.theme())
+                .unwrap();
+            let f = ThemeFile::parse(b.toml).unwrap();
+            let scheme = scheme_of(&f).unwrap();
+            assert!(scheme.is_complete(), "{c}: missing {:?}", scheme.missing());
+            assert_eq!(f.table::<toml::Table>("graphical").unwrap()["chrome"].as_str(), Some(c.id()));
+        }
     }
 
     #[test]

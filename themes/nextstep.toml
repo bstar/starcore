@@ -1,0 +1,38 @@
+# NeXTSTEP 3.3, the desktop theme for nextwm's nextstep scheme.
+# The four greys of a MegaPixel Display: black, dark grey, light grey and
+# white. `chrome` asks a program's graphical mode for NeXTSTEP's two-pixel
+# bevels, black title bars, white browser selection and left-hand scrollers.
+
+[meta]
+name = "NeXTSTEP"
+id = "nextstep"
+variant = "light"
+
+[base16]
+base00 = "#aaaaaa"
+base01 = "#b8b8b8"
+base02 = "#8e8e8e"
+base03 = "#555555"
+base04 = "#333333"
+base05 = "#000000"
+base06 = "#000000"
+base07 = "#ffffff"
+base08 = "#800000"
+base09 = "#7a4100"
+base0A = "#5c5c00"
+base0B = "#005000"
+base0C = "#004a4a"
+base0D = "#00006e"
+base0E = "#5a005a"
+base0F = "#7a4100"
+
+[graphical]
+chrome = "nextstep"
+bg = "#aaaaaa"
+inset_bg = "#ffffff"
+fg = "#000000"
+muted = "#333333"
+accent = "#000000"
+selected = "#ffffff"
+border = "#555555"
+error = "#800000"

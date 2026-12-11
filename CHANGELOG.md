@@ -10,6 +10,17 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ### Added
 
+- `theme::desktop`: the period desktop a program runs on. nextwm writes
+  `$XDG_STATE_HOME/star/desktop/<display>.toml` naming its scheme, a STAR
+  theme, a chrome, a font and a palette; `desktop::current()` reads it and
+  ignores one whose desktop is gone. `desktop::Chrome` is the one list of
+  period chromes (`Warp`, `Nextstep`) applications draw from, with `parse`,
+  `id` and the theme that dresses each.
+- The `os2-warp` and `nextstep` desktop themes are built in (from STAR/FOLD).
+- `system` follows a running desktop before Stylix, Omarchy and COSMIC, and
+  hands back that desktop's whole theme, chrome included. `Source::Desktop`
+  reports it. Applications that poll the system theme follow a scheme switch.
+
 - `client::run_terminal_socket_with_notices` runs a terminal-socket frontend
   with a notices callback, so it can send the host work finished outside an
   input event (STAR/FLUX sends files pasted on the presenting computer).

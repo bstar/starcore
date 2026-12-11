@@ -85,6 +85,16 @@ pub const BUILTINS: &[Builtin] = &[
         id: "terminal",
         toml: include_str!("../../themes/terminal.toml"),
     },
+    // Period desktops: each names its chrome (see `desktop::Chrome`), and
+    // `system` picks one when that desktop is running.
+    Builtin {
+        id: "os2-warp",
+        toml: include_str!("../../themes/os2-warp.toml"),
+    },
+    Builtin {
+        id: "nextstep",
+        toml: include_str!("../../themes/nextstep.toml"),
+    },
 ];
 
 pub const DEFAULT_ID: &str = "winamp-classic";

@@ -1,0 +1,38 @@
+# OS/2 Warp 4, the desktop theme for nextwm's warp scheme.
+# Presentation Manager's defaults: pale grey frames, white containers and the
+# dark blue of an active title bar. `chrome` asks a program's graphical mode
+# for the Workplace Shell's bevels, menu bar and scroll bars as well.
+
+[meta]
+name = "OS/2 Warp"
+id = "os2-warp"
+variant = "light"
+
+[base16]
+base00 = "#cccccc"
+base01 = "#d8d8d8"
+base02 = "#b0b0b0"
+base03 = "#808080"
+base04 = "#404040"
+base05 = "#000000"
+base06 = "#000080"
+base07 = "#ffffff"
+base08 = "#aa0000"
+base09 = "#aa5500"
+base0A = "#808000"
+base0B = "#008000"
+base0C = "#008080"
+base0D = "#000080"
+base0E = "#800080"
+base0F = "#aa5500"
+
+[graphical]
+chrome = "warp"
+bg = "#cccccc"
+inset_bg = "#ffffff"
+fg = "#000000"
+muted = "#303030"
+accent = "#000080"
+selected = "#000080"
+border = "#808080"
+error = "#aa0000"
