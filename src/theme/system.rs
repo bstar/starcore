@@ -296,7 +296,10 @@ bright_red = "#e64553"
             let f = ThemeFile::parse(b.toml).unwrap();
             let scheme = scheme_of(&f).unwrap();
             assert!(scheme.is_complete(), "{c}: missing {:?}", scheme.missing());
-            assert_eq!(f.table::<toml::Table>("graphical").unwrap()["chrome"].as_str(), Some(c.id()));
+            assert_eq!(
+                f.table::<toml::Table>("graphical").unwrap()["chrome"].as_str(),
+                Some(c.id())
+            );
         }
     }
 

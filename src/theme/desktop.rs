@@ -177,7 +177,11 @@ pub fn path() -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
-    Some(state.join("star/desktop").join(format!("{}.toml", key(&display)?)))
+    Some(
+        state
+            .join("star/desktop")
+            .join(format!("{}.toml", key(&display)?)),
+    )
 }
 
 /// Whether the desktop that wrote the file still runs. Where there is no
