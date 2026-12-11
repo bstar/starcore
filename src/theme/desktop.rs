@@ -1,7 +1,7 @@
 //! The desktop a program runs on, and the period chrome it draws.
 //!
-//! A desktop that dresses programs to match itself -- nextwm, running one of
-//! its schemes -- says so in `$XDG_STATE_HOME/star/desktop/<display>.toml`,
+//! A desktop that dresses programs to match itself -- STAR/WM, running one
+//! of its schemes -- says so in `$XDG_STATE_HOME/star/desktop/<display>.toml`,
 //! one file per X display (`12.toml` for `:12`, `host_10.toml` for
 //! `host:10.0`):
 //!
@@ -195,8 +195,9 @@ fn alive_in(proc: &Path, pid: u32) -> bool {
         return true;
     }
     // Checked by name too, since a pid is reused once its process is gone.
+    // nextwm is STAR/WM's old name.
     std::fs::read_to_string(proc.join(pid.to_string()).join("comm"))
-        .is_ok_and(|comm| comm.trim() == "nextwm")
+        .is_ok_and(|comm| matches!(comm.trim(), "starwm" | "nextwm"))
 }
 
 /// The desktop this program runs on, when it is one that describes itself.
@@ -266,10 +267,13 @@ title = "#000000"
         let dir = tempdir();
         std::fs::create_dir_all(dir.join("self")).unwrap();
         std::fs::create_dir_all(dir.join("7")).unwrap();
-        std::fs::write(dir.join("7/comm"), "nextwm\n").unwrap();
+        std::fs::write(dir.join("7/comm"), "starwm\n").unwrap();
+        std::fs::create_dir_all(dir.join("6")).unwrap();
+        std::fs::write(dir.join("6/comm"), "nextwm\n").unwrap();
         std::fs::create_dir_all(dir.join("8")).unwrap();
         std::fs::write(dir.join("8/comm"), "bash\n").unwrap();
         assert!(alive_in(&dir, 7));
+        assert!(alive_in(&dir, 6), "the old name");
         assert!(!alive_in(&dir, 8), "a reused pid");
         assert!(!alive_in(&dir, 9), "a gone pid");
         assert!(alive_in(&dir.join("no-proc-here"), 9));

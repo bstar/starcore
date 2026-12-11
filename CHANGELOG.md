@@ -10,7 +10,7 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ### Added
 
-- `theme::desktop`: the period desktop a program runs on. nextwm writes
+- `theme::desktop`: the period desktop a program runs on. STAR/WM (starwm) writes
   `$XDG_STATE_HOME/star/desktop/<display>.toml` naming its scheme, a STAR
   theme, a chrome, a font and a palette; `desktop::current()` reads it and
   ignores one whose desktop is gone. `desktop::Chrome` is the one list of

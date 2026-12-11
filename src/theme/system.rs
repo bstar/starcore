@@ -1,7 +1,7 @@
 //! Following the system theme.
 //!
 //! Checked in order of how specific the source is. A period desktop that
-//! describes itself (nextwm; see [`super::desktop`]) comes first: it is what
+//! describes itself (STAR/WM; see [`super::desktop`]) comes first: it is what
 //! the program is actually drawn on, and it names a whole theme, chrome
 //! included, not only a palette. Stylix comes next because it is the one that
 //! actually tracks a user's choice across the whole desktop.
