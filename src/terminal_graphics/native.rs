@@ -468,6 +468,21 @@ fn mix_color(foreground: &str, background: &str, amount: f32) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
+/// Dark ink on a lighter ground blends in sRGB, as browsers and macOS draw
+/// it: linear light would leave every part-covered edge pale and the text
+/// thin. Light ink on a darker ground keeps the linear blend above.
+fn blend_text(fg: [u8; 3], bg: [u8; 3], coverage: u8) -> [u8; 3] {
+    let luma = |c: [u8; 3]| 2126 * u32::from(c[0]) + 7152 * u32::from(c[1]) + 722 * u32::from(c[2]);
+    if luma(fg) < luma(bg) {
+        let a = u32::from(coverage);
+        std::array::from_fn(|i| {
+            ((u32::from(fg[i]) * a + u32::from(bg[i]) * (255 - a) + 127) / 255) as u8
+        })
+    } else {
+        std::array::from_fn(|i| blend_text_channel(fg[i], bg[i], coverage))
+    }
+}
+
 fn blend_text_channel(fg: u8, bg: u8, coverage: u8) -> u8 {
     if coverage == 0 {
         return bg;
@@ -1278,20 +1293,25 @@ impl Painter {
                     return;
                 }
                 let coverage = ((src_alpha * 255 + alpha / 2) / alpha) as u8;
-                for c in 0..3 {
-                    let background = (u32::from(pixels[offset + c]) * 255 + dst_alpha / 2)
+                let background: [u8; 3] = std::array::from_fn(|c| {
+                    (u32::from(pixels[offset + c]) * 255 + dst_alpha / 2)
                         .checked_div(dst_alpha)
                         .unwrap_or(0)
-                        .min(255) as u8;
-                    let straight = blend_text_channel(rgba[c], background, coverage);
-                    pixels[offset + c] = ((u32::from(straight) * alpha + 127) / 255) as u8;
+                        .min(255) as u8
+                });
+                let straight = blend_text([rgba[0], rgba[1], rgba[2]], background, coverage);
+                for c in 0..3 {
+                    pixels[offset + c] = ((u32::from(straight[c]) * alpha + 127) / 255) as u8;
                 }
                 pixels[offset + 3] = alpha as u8;
                 return;
             }
-            for c in 0..3 {
-                pixels[offset + c] = blend_text_channel(rgba[c], pixels[offset + c], rgba[3]);
-            }
+            let blended = blend_text(
+                [rgba[0], rgba[1], rgba[2]],
+                [pixels[offset], pixels[offset + 1], pixels[offset + 2]],
+                rgba[3],
+            );
+            pixels[offset..offset + 3].copy_from_slice(&blended);
         };
         if let Some(cw) = self.terminal_grid {
             // Preserve shaped glyphs/ligatures, but anchor each cluster to its
@@ -3025,11 +3045,12 @@ mod tests {
     }
 
     #[test]
-    fn text_coverage_uses_linear_light_on_dark_and_light_backgrounds() {
+    fn light_text_blends_in_linear_light_and_dark_text_in_srgb() {
         assert_eq!(blend_text_channel(255, 0, 0), 0);
         assert_eq!(blend_text_channel(255, 0, 255), 255);
-        assert!((186..=189).contains(&blend_text_channel(255, 0, 128)));
-        assert!((186..=189).contains(&blend_text_channel(0, 255, 128)));
+        assert!((186..=189).contains(&blend_text([255; 3], [0; 3], 128)[0]));
+        assert_eq!(blend_text([0; 3], [255; 3], 128), [127; 3]);
+        assert_eq!(blend_text([0; 3], [255; 3], 255), [0; 3]);
         for v in 0..=255 {
             assert!((i16::from(blend_text_channel(v, v, 128)) - i16::from(v)).abs() <= 1);
         }

@@ -56,6 +56,8 @@ differ from Kitty even with the same font and size. Glyph coverage is composited
 in linear light with sRGB output, matching the modern Linux Kitty default’s
 blending model ([renderer reference](https://github.com/kovidgoyal/kitty/blob/master/kitty/shaders/cell.slang)).
 This preserves light strokes on dark themes without making every label bold.
+Dark text on a lighter background blends in sRGB instead, as browsers and macOS
+draw it, so labels on light themes keep their weight.
 Kitty’s custom contrast settings and FreeType/CoreText hinting are not replicated. Terminal font zoom follows
 cell-size changes; a changed font family takes effect on reattachment.
 Bundled Liberation fonts provide startup without a required font installation. Their SIL Open Font License is included
