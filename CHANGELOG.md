@@ -49,6 +49,14 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 - `Application::native_window_radius` and `Runtime::native_window_radius` round
   the outer corners of the native frame onto the theme background.
 
+### Changed
+
+- Dark text on a light ground is drawn a grade heavier: its outlines are
+  thickened by about a third of a pixel at body sizes, its advances kept.
+- Faint text keeps its strokes: the lower its contrast with the ground, the
+  more its edge coverage is lifted, up to a 0.7 gamma. Text at 7:1 or more
+  is unchanged.
+
 ### Fixed
 
 - Surround movie audio reaches ALSA/PipeWire in ALSA's channel order. 5.1 and

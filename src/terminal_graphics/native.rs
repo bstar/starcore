@@ -129,6 +129,39 @@ struct SkinKey {
 fn luma([r, g, b]: [u8; 3]) -> f32 {
     (0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)) / 255.
 }
+/// WCAG relative luminance.
+fn relative_luminance(c: [u8; 3]) -> f32 {
+    let channel = |v: u8| {
+        let s = f32::from(v) / 255.;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2])
+}
+
+/// The exponent applied to glyph coverage for `ink` on `ground`: 1 for
+/// text at 7:1 contrast or more, falling toward 0.7 as the two meet, so
+/// faint text keeps the weight of its strokes.
+fn contrast_gamma(ink: [u8; 3], ground: [u8; 3]) -> f32 {
+    let (a, b) = (relative_luminance(ink), relative_luminance(ground));
+    let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+    1. - 0.3 * ((7. - ratio) / 6.).clamp(0., 1.)
+}
+
+/// Coverage raised to `gamma`, as a table.
+fn coverage_curve(gamma: f32) -> [u8; 256] {
+    std::array::from_fn(|c| {
+        if gamma == 1. {
+            c as u8
+        } else {
+            ((c as f32 / 255.).powf(gamma) * 255.).round() as u8
+        }
+    })
+}
+
 pub(super) fn rgb(value: &str) -> [u8; 3] {
     let Some(hex) = value
         .strip_prefix('#')
@@ -1290,10 +1323,14 @@ impl Painter {
             let p = &canvas.data_mut()[offset..offset + 4];
             (p[3] == 255).then(|| [p[0], p[1], p[2]])
         });
-        let dark_on_light = match ground.flatten() {
+        let ground = ground.flatten();
+        let dark_on_light = match ground {
             Some(ground) => luma(ground) > luma([r, g, b]) + 0.2,
             None => luma([r, g, b]) < 0.3,
         };
+        // Faint ink loses its strokes to antialiasing first: the lower the
+        // contrast with its ground, the more its edge coverage is lifted.
+        let curve = coverage_curve(ground.map_or(1., |ground| contrast_gamma([r, g, b], ground)));
         let pixels = if let Some(mask) = &mut coverage {
             mask.data_mut()
         } else {
@@ -1422,7 +1459,7 @@ impl Painter {
                         grade,
                         |px, py, ink| match ink {
                             super::glyphs::Ink::Coverage(cover) => {
-                                plot(gx + px, gy + py, base, cover)
+                                plot(gx + px, gy + py, base, cover.map(|c| curve[usize::from(c)]))
                             }
                             super::glyphs::Ink::Color([r, g, b, a]) => {
                                 plot(gx + px, gy + py, [r, g, b], [a; 3])
@@ -3378,6 +3415,22 @@ mod tests {
                 .keys()
                 .all(|key| (f32::from_bits(key.size) - 12.).abs() < 0.001));
         }
+    }
+
+    #[test]
+    fn faint_text_lifts_its_edges_and_strong_text_keeps_them() {
+        assert_eq!(contrast_gamma([0, 0, 0], [255, 255, 255]), 1.);
+        assert_eq!(contrast_gamma([230, 230, 230], [10, 10, 10]), 1.);
+        let faint = contrast_gamma([150, 150, 150], [240, 240, 240]);
+        assert!((0.7..0.9).contains(&faint), "{faint}");
+        let curve = coverage_curve(faint);
+        assert_eq!((curve[0], curve[255]), (0, 255));
+        assert!(curve[128] > 140);
+        assert!(curve.windows(2).all(|w| w[1] >= w[0]));
+        assert!(coverage_curve(1.)
+            .iter()
+            .enumerate()
+            .all(|(i, c)| usize::from(*c) == i));
     }
 
     #[test]
