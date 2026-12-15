@@ -117,6 +117,10 @@ struct SkinKey {
     tint: Option<String>,
 }
 
+/// Perceived lightness of an sRGB colour, 0 to 1.
+fn luma([r, g, b]: [u8; 3]) -> f32 {
+    (0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)) / 255.
+}
 pub(super) fn rgb(value: &str) -> [u8; 3] {
     let Some(hex) = value
         .strip_prefix('#')
@@ -1262,6 +1266,17 @@ impl Painter {
             None
         };
         let coverage_width = coverage.as_ref().map_or(width, Pixmap::width);
+        // The ground is the opaque canvas under the text where it can be
+        // read; elsewhere dark ink stands for a light ground.
+        let ground = (!gpu_text && right > left && bottom > top).then(|| {
+            let offset = ((((top + bottom) / 2) as u32 * width + left as u32) * 4) as usize;
+            let p = &canvas.data_mut()[offset..offset + 4];
+            (p[3] == 255).then(|| [p[0], p[1], p[2]])
+        });
+        let dark_on_light = match ground.flatten() {
+            Some(ground) => luma(ground) > luma([r, g, b]) + 0.2,
+            None => luma([r, g, b]) < 0.3,
+        };
         let pixels = if let Some(mask) = &mut coverage {
             mask.data_mut()
         } else {
@@ -1372,6 +1387,12 @@ impl Painter {
         } else {
             // Unhinted at the shaped fractional positions, so letters keep
             // the font's spacing; RGB subpixel coverage on the CPU canvas.
+            // Ink darker than its ground is drawn a grade heavier.
+            let grade = if dark_on_light {
+                super::glyphs::light_ground_grade(size)
+            } else {
+                0.
+            };
             for run in buffer.layout_runs() {
                 for glyph in run.glyphs {
                     let physical = glyph.physical((0., 0.), 1.);
@@ -1381,6 +1402,7 @@ impl Painter {
                         fonts,
                         physical.cache_key,
                         !gpu_text,
+                        grade,
                         |px, py, ink| match ink {
                             super::glyphs::Ink::Coverage(cover) => {
                                 plot(gx + px, gy + py, base, cover)
