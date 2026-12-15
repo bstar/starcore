@@ -81,6 +81,13 @@ returns `true` from `Application::native_sans` (or calls
 Because Geist ships with CORE, `terminal_graphics::text::ui_sans_width`
 measures exactly what the frontend draws, over SSH too; lay out wrapped and
 truncated text with it rather than a per-character estimate.
+Geist is bundled at Regular, Medium, SemiBold and Bold. A text node takes a
+`TextFace` after it is added (`Surface::face`): a weight, tabular figures for
+counts and clocks, tracking in thousandths of an em, case-sensitive forms and
+Geist's stylistic sets. Every size also gets optical tracking, open at small
+sizes and closed at display sizes. Measure faced text with
+`text::ui_sans_face_width`, which shapes it the same way. Older frontends
+ignore faces and draw the node at its bold flag.
 Updating an SSH host does not update a running frontend: reconnect with the
 current display-side helper before comparing rendering across machines.
 A property field keeps its label, value, hover and hit target aligned; read-only

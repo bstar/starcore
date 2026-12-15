@@ -132,6 +132,88 @@ pub struct TextCaret {
     pub byte: usize,
     pub color: String,
 }
+/// How a text node's letters are set beyond its size and bold flag: a
+/// weight between the two, figures that line up, tracking, and the face's
+/// stylistic sets. Only the bundled UI sans has these; other faces keep the
+/// bold flag. Older frontends ignore faces and draw the node as before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TextFace {
+    /// CSS weight: 400 Regular, 500 Medium, 600 SemiBold, 700 Bold. Zero
+    /// follows the node's bold flag.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub weight: u16,
+    /// Tabular figures: every digit takes the same advance, so counts and
+    /// clocks do not shift as they change.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub tabular: bool,
+    /// Letter spacing in thousandths of an em, added to the size's own
+    /// optical tracking.
+    #[serde(default, skip_serializing_if = "is_zero_i16")]
+    pub tracking: i16,
+    /// Stylistic sets to enable: bit 0 is `ss01`, bit 10 `ss11`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub sets: u16,
+    /// Case-sensitive forms: punctuation set for capitals.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub caps: bool,
+}
+impl TextFace {
+    pub const REGULAR: u16 = 400;
+    pub const MEDIUM: u16 = 500;
+    pub const SEMIBOLD: u16 = 600;
+    pub const BOLD: u16 = 700;
+    /// A face at `weight`.
+    pub fn weight(weight: u16) -> Self {
+        Self {
+            weight,
+            ..Self::default()
+        }
+    }
+    /// Figures of one width, for counts and times.
+    pub fn tabular() -> Self {
+        Self {
+            tabular: true,
+            ..Self::default()
+        }
+    }
+    pub fn with_weight(mut self, weight: u16) -> Self {
+        self.weight = weight;
+        self
+    }
+    pub fn with_tabular(mut self) -> Self {
+        self.tabular = true;
+        self
+    }
+    pub fn with_tracking(mut self, thousandths: i16) -> Self {
+        self.tracking = thousandths;
+        self
+    }
+    /// Enables stylistic set `ssNN`, for `n` from 1 to 16.
+    pub fn with_set(mut self, n: u8) -> Self {
+        if (1..=16).contains(&n) {
+            self.sets |= 1 << (n - 1);
+        }
+        self
+    }
+    pub fn with_caps(mut self) -> Self {
+        self.caps = true;
+        self
+    }
+    /// The weight this face draws at, given the node's bold flag.
+    pub fn resolved_weight(&self, bold: bool) -> u16 {
+        match self.weight {
+            0 if bold => Self::SEMIBOLD,
+            0 => Self::REGULAR,
+            w => w.clamp(100, 900),
+        }
+    }
+}
+/// The face of one text node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeFace {
+    pub node: u16,
+    pub face: TextFace,
+}
 /// The pointer shape shown while the mouse is over part of a surface. Names
 /// follow CSS cursor names, which is what terminals accept in OSC 22.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -253,12 +335,22 @@ pub struct Surface {
     pub right_aligned_text: Vec<u16>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub text_carets: Vec<TextCaret>,
+    /// Faces for text nodes beyond size and bold. Older frontends ignore
+    /// this additive presentation hint.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub text_faces: Vec<NodeFace>,
     /// Pointer shapes, in surface pixels. Hit regions without one show a hand.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cursors: Vec<CursorRegion>,
 }
 fn is_false(value: &bool) -> bool {
     !*value
+}
+fn is_zero(value: &u16) -> bool {
+    *value == 0
+}
+fn is_zero_i16(value: &i16) -> bool {
+    *value == 0
 }
 impl Surface {
     /// Filter drawing nodes while retaining and remapping their presentation metadata.
@@ -300,6 +392,14 @@ impl Surface {
                 false
             }
         });
+        self.text_faces.retain_mut(|face| {
+            if let Some(Some(node)) = mapping.get(usize::from(face.node)) {
+                face.node = *node;
+                true
+            } else {
+                false
+            }
+        });
         self.centered_text = self
             .centered_text
             .iter()
@@ -329,8 +429,31 @@ impl Surface {
             centered_text: vec![],
             right_aligned_text: vec![],
             text_carets: vec![],
+            text_faces: vec![],
             cursors: vec![],
         }
+    }
+    /// Sets the face of the text node added last.
+    pub fn face(&mut self, face: TextFace) {
+        let Some(node) = self.nodes.len().checked_sub(1) else {
+            return;
+        };
+        if !matches!(self.nodes[node], Primitive::Text { .. }) {
+            return;
+        }
+        let node = node as u16;
+        self.text_faces.retain(|f| f.node != node);
+        if face != TextFace::default() {
+            self.text_faces.push(NodeFace { node, face });
+        }
+    }
+    /// The face of text node `node`, if it has one.
+    pub fn face_of(&self, node: usize) -> TextFace {
+        self.text_faces
+            .iter()
+            .rev()
+            .find(|f| usize::from(f.node) == node)
+            .map_or_else(TextFace::default, |f| f.face)
     }
     pub fn with_physical_text(mut self) -> Self {
         self.text_scale = TextScale::Physical;
@@ -707,6 +830,34 @@ impl Metrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn text_faces_follow_their_nodes_and_old_peers_never_see_them() {
+        let mut surface = Surface::new(200, 40, "#000000".into());
+        surface.fill(PixelRect::new(0, 0, 10, 10), "#ffffff", 0);
+        surface.face(TextFace::weight(700));
+        assert!(surface.text_faces.is_empty(), "a fill has no face");
+        surface.text(PixelRect::new(0, 0, 100, 20), "Gone", "#ffffff", 14, false);
+        surface.face(TextFace::weight(500));
+        surface.text(PixelRect::new(0, 20, 100, 20), "12", "#ffffff", 14, true);
+        surface.face(TextFace::tabular().with_weight(700));
+        let plain = Surface::new(200, 40, "#000000".into());
+        assert!(!serde_json::to_string(&plain)
+            .unwrap()
+            .contains("text_faces"));
+        let wire = serde_json::to_string(&surface).unwrap();
+        assert!(
+            !wire.contains("tracking") && !wire.contains("caps"),
+            "{wire}"
+        );
+        let back: Surface = serde_json::from_str(&wire).unwrap();
+        assert_eq!(back.face_of(1).weight, 500);
+        surface
+            .retain_nodes(|node| !matches!(node, Primitive::Text { text, .. } if text == "Gone"));
+        assert_eq!(surface.text_faces.len(), 1);
+        assert_eq!(surface.face_of(1), TextFace::tabular().with_weight(700));
+        assert_eq!(TextFace::default().resolved_weight(true), 600);
+        assert_eq!(TextFace::default().with_set(3).sets, 0b100);
+    }
     #[test]
     fn right_aligned_text_is_additive_bounded_and_remapped_when_nodes_are_removed() {
         let legacy = r##"{"width":200,"height":40,"background":"#000000","nodes":[],"hits":[]}"##;

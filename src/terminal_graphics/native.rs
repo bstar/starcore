@@ -16,12 +16,14 @@ use crate::image::{ImageDecoder as _, RgbaImage};
 /// Geist, the UI sans: crisp at small sizes and clearly proportional,
 /// bundled so text measures the same in the application and the frontend.
 pub(crate) const UI_SANS: &str = "Geist";
-pub(crate) const UI_SANS_FONTS: [&[u8]; 2] = [
+/// Regular, Medium, SemiBold and Bold: text asks for any weight and gets
+/// the nearest drawn one, never a synthesised bold.
+pub(crate) const UI_SANS_FONTS: [&[u8]; 4] = [
     include_bytes!("../../assets/fonts/Geist-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Geist-Medium.ttf"),
     include_bytes!("../../assets/fonts/Geist-SemiBold.ttf"),
+    include_bytes!("../../assets/fonts/Geist-Bold.ttf"),
 ];
-/// Bold UI sans text is semibold, as on macOS.
-pub(crate) const UI_SANS_BOLD: Weight = Weight::SEMIBOLD;
 
 const FONTS: [&[u8]; 4] = [
     include_bytes!("../../assets/fonts/LiberationSans-Regular.ttf"),
@@ -39,10 +41,16 @@ struct TextKey {
     mono: bool,
     ui_font: bool,
     ui_sans: bool,
+    face: crate::native_surface::TextFace,
+    design: u32,
 }
 #[derive(Clone, Copy)]
 struct TextStyle<'a> {
     size: f32,
+    /// The face of UI sans text, and the size it was declared at, which
+    /// picks its optical tracking; zero stands for `size`.
+    face: crate::native_surface::TextFace,
+    design: f32,
     color: &'a str,
     bold: bool,
     mono: bool,
@@ -756,6 +764,8 @@ impl Painter {
                     ..
                 } => {
                     let style = TextStyle {
+                        face: surface.face_of(node_index),
+                        design: f32::from(*size),
                         size: surface
                             .terminal_font_millipixels
                             .map(|n| n as f32 / 1000.)
@@ -1062,6 +1072,8 @@ impl Painter {
                 value,
                 rect,
                 TextStyle {
+                    face: Default::default(),
+                    design: 0.,
                     centered: false,
                     right: false,
                     ..style
@@ -1108,6 +1120,8 @@ impl Painter {
     ) -> Option<f32> {
         let TextStyle {
             size,
+            face,
+            design,
             color,
             bold,
             mono,
@@ -1122,6 +1136,7 @@ impl Painter {
         // Placed panel rows may be shorter than the source terminal cells.
         // Shape at a size whose complete line fits the destination, including
         // terminal font scaling; centring an oversized line clips its glyphs.
+        let style_size = size;
         let size = if self.terminal_grid.is_some() {
             (size * self.font_factor).clamp(1., 128.)
         } else {
@@ -1151,6 +1166,12 @@ impl Painter {
             mono,
             ui_font: self.ui_font,
             ui_sans: self.ui_sans && !mono,
+            face: if self.ui_sans && !mono {
+                face
+            } else {
+                Default::default()
+            },
+            design: if design > 0. { design } else { style_size }.to_bits(),
         };
         let fonts = &mut self.fonts;
         let cache_bytes = &mut self.text_bytes;
@@ -1160,11 +1181,7 @@ impl Painter {
             let mut b = Buffer::new(fonts, Metrics::new(size, line_height));
             b.set_wrap(fonts, Wrap::None);
             let attrs = if key.ui_sans {
-                Attrs::new().family(Family::Name(UI_SANS)).weight(if bold {
-                    UI_SANS_BOLD
-                } else {
-                    Weight::NORMAL
-                })
+                super::text::ui_sans_attrs(f32::from_bits(key.design), key.face, bold)
             } else {
                 Attrs::new()
                     .family(if key.ui_font {
@@ -1443,6 +1460,8 @@ impl Painter {
                 "…",
                 [x + w - size, y, size, h],
                 TextStyle {
+                    face: Default::default(),
+                    design: 0.,
                     size: size / self.font_factor,
                     color,
                     bold,
@@ -1517,6 +1536,8 @@ impl Painter {
                                 &word,
                                 text_rect,
                                 TextStyle {
+                                    face: Default::default(),
+                                    design: 0.,
                                     size: font,
                                     color: &span.foreground,
                                     bold: span.bold,
@@ -1607,6 +1628,8 @@ impl Painter {
             if accelerated { "GPU" } else { "CPU" },
             [x + 11., y, 29., 16.],
             TextStyle {
+                face: Default::default(),
+                design: 0.,
                 size: 10.,
                 color: "#d8dee9",
                 bold: false,
@@ -1965,6 +1988,8 @@ impl Painter {
                         label,
                         [x + 40., y, (w - 48.).max(0.), h],
                         TextStyle {
+                            face: Default::default(),
+                            design: 0.,
                             size: font,
                             color: foreground,
                             bold: false,
@@ -2020,6 +2045,8 @@ impl Painter {
                             &n.to_string(),
                             [x + padding, y, number_width, h],
                             TextStyle {
+                                face: Default::default(),
+                                design: 0.,
                                 size: (font - 2.).max(9.),
                                 color: if *active { accent } else { &inactive },
                                 bold: true,
@@ -2040,6 +2067,8 @@ impl Painter {
                             h,
                         ],
                         TextStyle {
+                            face: Default::default(),
+                            design: 0.,
                             size: font,
                             color: label_color,
                             bold: *active,
@@ -2121,6 +2150,8 @@ impl Painter {
                         &text,
                         area,
                         TextStyle {
+                            face: Default::default(),
+                            design: 0.,
                             size: font,
                             color: &scene.foreground,
                             bold: false,
@@ -2950,6 +2981,8 @@ mod tests {
         let mut expected = Pixmap::new(96, 18).unwrap();
         let mut painter = Painter::new();
         let style = TextStyle {
+            face: Default::default(),
+            design: 0.,
             size: 13.,
             color: "#ffffff",
             bold: false,
@@ -3116,6 +3149,8 @@ mod tests {
             "h",
             [0., 0., 7., 16.],
             TextStyle {
+                face: Default::default(),
+                design: 0.,
                 size: 11.,
                 color: "#ffffff",
                 bold: false,
@@ -3150,6 +3185,8 @@ mod tests {
                 "Agj 00:59 / 228:10",
                 [0., 0., 240., height as f32],
                 TextStyle {
+                    face: Default::default(),
+                    design: 0.,
                     size: 16.,
                     color: "#ffffff",
                     bold: false,
@@ -3176,6 +3213,8 @@ mod tests {
                 "Agj 00:59 / 228:10",
                 [0., 0., 240., (height + 20) as f32],
                 TextStyle {
+                    face: Default::default(),
+                    design: 0.,
                     size: size / painter.font_factor,
                     color: "#ffffff",
                     bold: false,
@@ -3210,6 +3249,8 @@ mod tests {
             "long filename",
             [0., 0., 40., 16.],
             TextStyle {
+                face: Default::default(),
+                design: 0.,
                 size: 11.,
                 color: "#ffffff",
                 bold: false,
@@ -3349,12 +3390,27 @@ mod tests {
         painter.font_factor = 1.;
         painter.ui_sans = true;
         let mut canvas = Pixmap::new(400, 30).unwrap();
-        for bold in [false, true] {
+        let faces = [
+            (false, Default::default()),
+            (true, Default::default()),
+            (false, crate::native_surface::TextFace::weight(500)),
+            (
+                false,
+                crate::native_surface::TextFace::weight(700).with_tracking(-20),
+            ),
+            (
+                false,
+                crate::native_surface::TextFace::tabular().with_set(1),
+            ),
+        ];
+        for (bold, face) in faces {
             painter.text(
                 &mut canvas,
-                "Proportional text",
+                "Proportional text 1024",
                 [0., 0., 400., 30.],
                 TextStyle {
+                    face,
+                    design: 0.,
                     size: 16.,
                     color: "#ffffff",
                     bold,
@@ -3368,7 +3424,8 @@ mod tests {
         for (key, buffer) in &painter.text {
             assert!(key.ui_sans);
             let drawn = buffer.layout_runs().next().unwrap().line_w;
-            let measured = super::super::text::ui_sans_width(&key.text, 16., key.bold);
+            let measured =
+                super::super::text::ui_sans_face_width(&key.text, 16., key.face, key.bold);
             assert!((drawn - measured).abs() < 0.01, "{drawn} {measured}");
         }
     }
@@ -3388,6 +3445,8 @@ mod tests {
                 "Terminal text",
                 [0., 0., 200., 30.],
                 TextStyle {
+                    face: Default::default(),
+                    design: 0.,
                     size: base,
                     color: "#ffffff",
                     bold: false,

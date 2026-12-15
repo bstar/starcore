@@ -10,6 +10,14 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ### Added
 
+- UI sans text has faces. Geist ships at Regular, Medium, SemiBold and Bold,
+  and `native_surface::TextFace` sets a text node's weight, tabular figures,
+  tracking, case-sensitive forms and stylistic sets (`Surface::face`,
+  `Surface::text_faces`). `text::ui_sans_face_width` measures faced text.
+  Older frontends ignore faces.
+- UI sans text is tracked for its size: open below 13 px, closed from 16 px
+  up, as Geist's own type scale sets it. Widths from `ui_sans_width` follow.
+
 - `theme::desktop`: the period desktop a program runs on. STAR/WM (starwm) writes
   `$XDG_STATE_HOME/star/desktop/<display>.toml` naming its scheme, a STAR
   theme, a chrome, a font and a palette; `desktop::current()` reads it and
