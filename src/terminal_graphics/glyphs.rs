@@ -1,10 +1,6 @@
 //! Glyph images for proportional UI text: unhinted outlines at the shaped
 //! fractional positions, so letters keep the font's own spacing and shapes,
 //! with RGB subpixel coverage where the caller can use it.
-//!
-//! Dark ink on a light ground reads thinner than the same letters reversed,
-//! so text can be drawn at a heavier grade: its outlines are thickened while
-//! every advance stays the font's own, and measured widths stay exact.
 use std::collections::HashMap;
 
 use cosmic_text::{CacheKey, FontSystem};
@@ -25,38 +21,28 @@ const MAX_IMAGES: usize = 8192;
 #[derive(Default)]
 pub(super) struct Glyphs {
     context: ScaleContext,
-    images: HashMap<(CacheKey, bool, u8), Option<Image>>,
-}
-
-/// Grade steps per pixel of stroke growth: grades are cached in whole steps.
-const GRADE_STEPS: f32 = 64.;
-
-/// How far a light-ground grade thickens each side of a stroke at `size`
-/// pixels: about a third of a pixel at body sizes.
-pub(super) fn light_ground_grade(size: f32) -> f32 {
-    (size * 0.025).clamp(0.2, 0.6)
+    images: HashMap<(CacheKey, bool), Option<Image>>,
 }
 
 impl Glyphs {
     /// Calls `plot` with each covered pixel of the glyph, relative to its
-    /// origin. `subpixel` asks for per-channel (RGB) coverage; `grade`
-    /// thickens each side of every stroke by that many pixels.
+    /// origin. `subpixel` asks for per-channel (RGB) coverage.
     pub(super) fn draw(
         &mut self,
         fonts: &mut FontSystem,
         key: CacheKey,
         subpixel: bool,
-        grade: f32,
         mut plot: impl FnMut(i32, i32, Ink),
     ) {
-        let step = (grade.max(0.) * GRADE_STEPS).round().min(255.) as u8;
         if self.images.len() >= MAX_IMAGES {
             self.images.clear();
         }
         let context = &mut self.context;
-        let Some(image) = self.images.entry((key, subpixel, step)).or_insert_with(|| {
-            render(fonts, context, key, subpixel, f32::from(step) / GRADE_STEPS)
-        }) else {
+        let Some(image) = self
+            .images
+            .entry((key, subpixel))
+            .or_insert_with(|| render(fonts, context, key, subpixel))
+        else {
             return;
         };
         let (left, top) = (image.placement.left, -image.placement.top);
@@ -91,7 +77,6 @@ fn render(
     context: &mut ScaleContext,
     key: CacheKey,
     subpixel: bool,
-    grade: f32,
 ) -> Option<Image> {
     let font = fonts.get_font(key.font_id)?;
     let mut scaler = context
@@ -110,7 +95,6 @@ fn render(
         Format::Alpha
     })
     .offset(Vector::new(key.x_bin.as_float(), key.y_bin.as_float()))
-    .embolden(grade)
     .render(&mut scaler, key.glyph_id)
 }
 
@@ -120,10 +104,6 @@ mod tests {
     use cosmic_text::{Attrs, Buffer, Family, Metrics, Shaping};
 
     fn pixels(subpixel: bool) -> Vec<(i32, i32, [u8; 3])> {
-        graded(subpixel, 0.)
-    }
-
-    fn graded(subpixel: bool, grade: f32) -> Vec<(i32, i32, [u8; 3])> {
         let mut db = cosmic_text::fontdb::Database::new();
         db.load_font_data(super::super::native::UI_SANS_FONTS[0].to_vec());
         let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), db);
@@ -140,7 +120,7 @@ mod tests {
         for run in buffer.layout_runs() {
             for glyph in run.glyphs {
                 let p = glyph.physical((0., 0.), 1.);
-                glyphs.draw(&mut fonts, p.cache_key, subpixel, grade, |x, y, ink| {
+                glyphs.draw(&mut fonts, p.cache_key, subpixel, |x, y, ink| {
                     if let Ink::Coverage(c) = ink {
                         out.push((p.x + x, y, c));
                     }
@@ -157,29 +137,5 @@ mod tests {
         assert!(!gray.is_empty() && !rgb.is_empty());
         assert!(gray.iter().all(|(_, _, c)| c[0] == c[1] && c[1] == c[2]));
         assert!(rgb.iter().any(|(_, _, c)| c[0] != c[2]));
-    }
-
-    #[test]
-    fn a_heavier_grade_lays_down_more_ink_in_the_same_place() {
-        let ink =
-            |p: &[(i32, i32, [u8; 3])]| p.iter().map(|(_, _, c)| u32::from(c[0])).sum::<u32>();
-        let span = |p: &[(i32, i32, [u8; 3])]| {
-            let xs = p.iter().filter(|(_, _, c)| c[0] > 128).map(|(x, _, _)| *x);
-            (xs.clone().min().unwrap(), xs.max().unwrap())
-        };
-        let regular = graded(false, 0.);
-        let heavy = graded(false, light_ground_grade(14.));
-        assert!(
-            ink(&heavy) > ink(&regular) * 21 / 20,
-            "{} {}",
-            ink(&heavy),
-            ink(&regular)
-        );
-        // Strokes thicken about their centre; letters do not move.
-        let (a, b) = (span(&regular), span(&heavy));
-        assert!(
-            (a.0 - b.0).abs() <= 1 && (a.1 - b.1).abs() <= 1,
-            "{a:?} {b:?}"
-        );
     }
 }
