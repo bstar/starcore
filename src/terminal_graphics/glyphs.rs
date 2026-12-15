@@ -32,9 +32,9 @@ pub(super) struct Glyphs {
 const GRADE_STEPS: f32 = 64.;
 
 /// How far a light-ground grade thickens each side of a stroke at `size`
-/// pixels: about one weight step of a text face, Regular toward Medium.
+/// pixels: about half a pixel at body sizes, a weight step and more.
 pub(super) fn light_ground_grade(size: f32) -> f32 {
-    (size * 0.025).clamp(0.2, 0.6)
+    (size * 0.035).clamp(0.3, 0.8)
 }
 
 impl Glyphs {

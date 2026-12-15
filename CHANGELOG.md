@@ -52,7 +52,7 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 ### Changed
 
 - Dark text on a light ground is drawn a grade heavier: its outlines are
-  thickened by about a third of a pixel at body sizes, its advances kept.
+  thickened by about half a pixel at body sizes, its advances kept.
 - Faint text keeps its strokes: the lower its contrast with the ground, the
   more its edge coverage is lifted, up to a 0.7 gamma. Text at 7:1 or more
   is unchanged.
