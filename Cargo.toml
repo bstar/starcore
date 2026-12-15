@@ -41,7 +41,7 @@ net = ["dep:ureq"]
 update = ["net", "dep:sha2", "dep:serde_json", "dep:semver", "dep:tar", "dep:flate2", "dep:tempfile", "dep:rustix"]
 # Optional native Rust pixel renderer and SSH scene relay. No codec/device deps.
 # Enable `media` explicitly for video and its audio frontend.
-terminal-graphics = ["dep:tempfile", "dep:memmap2", "gif", "dep:png", "dep:serde_json", "dep:base64", "dep:crossbeam-channel", "dep:tiny-skia", "dep:cosmic-text", "dep:rustix", "dep:sha2", "dep:fast_image_resize", "dep:url"]
+terminal-graphics = ["dep:tempfile", "dep:memmap2", "gif", "dep:png", "dep:serde_json", "dep:base64", "dep:crossbeam-channel", "dep:tiny-skia", "dep:cosmic-text", "dep:swash", "dep:rustix", "dep:sha2", "dep:fast_image_resize", "dep:url"]
 
 # Optional hardware scene rasterization; the terminal transport stays unchanged.
 gpu-renderer = ["terminal-graphics", "dep:vello", "dep:pollster"]
@@ -73,6 +73,8 @@ png = { version = "0.18", optional = true }
 sha2 = { version = "0.10", optional = true }
 tiny-skia = { version = "0.11", optional = true }
 cosmic-text = { version = "0.14.2", default-features = false, features = ["std", "swash"], optional = true }
+# The glyph rasteriser cosmic-text uses, called directly to draw unhinted.
+swash = { version = "0.2.10", optional = true }
 # TUI. crossterm as a direct dependency, not only via ratatui's re-export,
 # because raw mode, the alternate screen, mouse capture, bracketed paste and
 # the panic hook that undoes all of it are this crate's job.

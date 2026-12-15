@@ -72,6 +72,8 @@ pub(super) struct Painter {
     fonts: FontSystem,
     font_factor: f32,
     glyphs: SwashCache,
+    /// Unhinted glyphs for proportional text off the terminal grid.
+    unhinted: super::glyphs::Glyphs,
     text: HashMap<TextKey, Buffer>,
     text_bytes: usize,
     /// A color emoji family, so emoji-presentation text never takes the
@@ -481,6 +483,12 @@ fn blend_text(fg: [u8; 3], bg: [u8; 3], coverage: u8) -> [u8; 3] {
     } else {
         std::array::from_fn(|i| blend_text_channel(fg[i], bg[i], coverage))
     }
+}
+
+/// [`blend_text`] with its own coverage for each channel, for RGB subpixel
+/// glyphs.
+fn blend_text_rgb(fg: [u8; 3], bg: [u8; 3], coverage: [u8; 3]) -> [u8; 3] {
+    std::array::from_fn(|i| blend_text(fg, bg, coverage[i])[i])
 }
 
 fn blend_text_channel(fg: u8, bg: u8, coverage: u8) -> u8 {
@@ -991,6 +999,7 @@ impl Painter {
             fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
             font_factor,
             glyphs: SwashCache::new(),
+            unhinted: Default::default(),
             text: HashMap::new(),
             text_bytes: 0,
             assets: HashMap::new(),
@@ -1259,7 +1268,9 @@ impl Painter {
             canvas.data_mut()
         };
         let mut ink_end = None::<f32>;
-        let mut draw_pixel = |px: i32, py: i32, _: u32, _: u32, color: Color| {
+        // `ink` is the glyph colour, `cover` its coverage per channel: equal
+        // for grayscale glyphs, apart for RGB subpixel ones.
+        let mut plot = |px: i32, py: i32, ink: [u8; 3], cover: [u8; 3]| {
             let dx = (x + offset_x).round() as i32 + px;
             let dy = (y + offset_y).round() as i32 + py;
             if dx < x.ceil() as i32
@@ -1278,15 +1289,17 @@ impl Painter {
             } else {
                 ((dy as u32 * width + dx as u32) * 4) as usize
             };
-            let rgba = color.as_rgba();
-            if rgba[3] > 0 {
+            let most = cover[0].max(cover[1]).max(cover[2]);
+            if most > 0 {
                 ink_end = Some(ink_end.unwrap_or(0.).max((dx + 1) as f32));
             }
             // The canvas stores premultiplied RGBA. Opaque pane text can
             // blend directly, but text over terminal gaps must also add
             // coverage to alpha or Kitty treats the glyph as invisible.
             let dst_alpha = u32::from(pixels[offset + 3]);
-            let src_alpha = u32::from(rgba[3]);
+            // Over transparency there is no colour to fringe against: the
+            // glyph falls back to grayscale coverage.
+            let src_alpha = u32::from(most);
             if dst_alpha != 255 {
                 let alpha = src_alpha + (dst_alpha * (255 - src_alpha) + 127) / 255;
                 if alpha == 0 {
@@ -1299,19 +1312,23 @@ impl Painter {
                         .unwrap_or(0)
                         .min(255) as u8
                 });
-                let straight = blend_text([rgba[0], rgba[1], rgba[2]], background, coverage);
+                let straight = blend_text(ink, background, coverage);
                 for c in 0..3 {
                     pixels[offset + c] = ((u32::from(straight[c]) * alpha + 127) / 255) as u8;
                 }
                 pixels[offset + 3] = alpha as u8;
                 return;
             }
-            let blended = blend_text(
-                [rgba[0], rgba[1], rgba[2]],
+            let blended = blend_text_rgb(
+                ink,
                 [pixels[offset], pixels[offset + 1], pixels[offset + 2]],
-                rgba[3],
+                cover,
             );
             pixels[offset..offset + 3].copy_from_slice(&blended);
+        };
+        let mut draw_pixel = |px: i32, py: i32, color: Color| {
+            let [r, g, b, a] = color.as_rgba();
+            plot(px, py, [r, g, b], [a; 3]);
         };
         if let Some(cw) = self.terminal_grid {
             // Preserve shaped glyphs/ligatures, but anchor each cluster to its
@@ -1347,24 +1364,34 @@ impl Painter {
                         physical.cache_key,
                         glyph.color_opt.unwrap_or(Color::rgb(r, g, b)),
                         |px, py, color| {
-                            draw_pixel(
-                                physical.x + px,
-                                run.line_y as i32 + physical.y + py,
-                                1,
-                                1,
-                                color,
-                            )
+                            draw_pixel(physical.x + px, run.line_y as i32 + physical.y + py, color)
                         },
                     );
                 }
             }
         } else {
-            buffer.draw(
-                fonts,
-                &mut self.glyphs,
-                Color::rgb(r, g, b),
-                &mut draw_pixel,
-            );
+            // Unhinted at the shaped fractional positions, so letters keep
+            // the font's spacing; RGB subpixel coverage on the CPU canvas.
+            for run in buffer.layout_runs() {
+                for glyph in run.glyphs {
+                    let physical = glyph.physical((0., 0.), 1.);
+                    let base = glyph.color_opt.map_or([r, g, b], |c| [c.r(), c.g(), c.b()]);
+                    let (gx, gy) = (physical.x, run.line_y as i32 + physical.y);
+                    self.unhinted.draw(
+                        fonts,
+                        physical.cache_key,
+                        !gpu_text,
+                        |px, py, ink| match ink {
+                            super::glyphs::Ink::Coverage(cover) => {
+                                plot(gx + px, gy + py, base, cover)
+                            }
+                            super::glyphs::Ink::Color([r, g, b, a]) => {
+                                plot(gx + px, gy + py, [r, g, b], [a; 3])
+                            }
+                        },
+                    );
+                }
+            }
         }
         if let Some(mask) = coverage {
             canvas.draw_pixmap(
@@ -2751,13 +2778,11 @@ mod tests {
                     for y in 0..canvas.height() {
                         for x in 0..canvas.width() {
                             let pixel = canvas.pixel(x, y).unwrap();
-                            if pixel.red() > 0
-                                && pixel.red() == pixel.green()
-                                && pixel.red() == pixel.blue()
-                            {
+                            // Subpixel text has coloured edges: any red or blue is text.
+                            if pixel.red() > 0 || pixel.blue() > 0 {
                                 text_right = Some(text_right.unwrap_or(0).max(x));
                             }
-                            if pixel.green() > 0 && pixel.red() == 0 && pixel.blue() == 0 {
+                            if pixel.green() == 255 && pixel.red() == 0 && pixel.blue() == 0 {
                                 rule_left = Some(rule_left.unwrap_or(u32::MAX).min(x));
                             }
                         }

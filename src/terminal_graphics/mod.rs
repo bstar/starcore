@@ -18,6 +18,7 @@ mod drop_bridge;
 pub mod embedded_input;
 mod font;
 pub mod frontend_actions;
+mod glyphs;
 #[cfg(feature = "gpu-renderer")]
 mod gpu;
 mod input_queue;
