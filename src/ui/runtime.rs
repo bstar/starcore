@@ -157,7 +157,7 @@ impl Runtime {
             self.invalidate();
         }
     }
-    /// Draw proportional text in the bundled UI sans (Inter). Overrides
+    /// Draw proportional text in the bundled UI sans (Geist). Overrides
     /// `native_monospace`; text marked monospace keeps the terminal font.
     pub fn native_sans(&mut self, enabled: bool) {
         if self.native_sans != enabled {

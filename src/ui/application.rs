@@ -51,7 +51,7 @@ pub trait Application: super::content::Content {
     fn native_monospace(&self) -> bool {
         true
     }
-    /// Draw proportional text in the bundled UI sans (Inter), close to macOS,
+    /// Draw proportional text in the bundled UI sans (Geist),
     /// instead of the terminal font. Text marked monospace keeps the terminal
     /// font. Measure text for layout with `terminal_graphics::text::ui_sans_width`.
     fn native_sans(&self) -> bool {

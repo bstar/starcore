@@ -1,7 +1,7 @@
 //! Text measurement for applications that lay out native text themselves.
 //!
 //! A surface marked [`Surface::ui_sans`](crate::native_surface::Surface::ui_sans)
-//! is drawn in the bundled UI sans face (Inter). Because the face ships with
+//! is drawn in the bundled UI sans face (Geist). Because the face ships with
 //! the library, these widths match what the frontend draws, locally and over
 //! SSH alike.
 use std::collections::HashMap;

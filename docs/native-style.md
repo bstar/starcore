@@ -76,9 +76,9 @@ terminal grid. Applications must not substitute their own fonts or renderers.
 it is not the fleet UI default. Font choice participates in the glyph cache.
 An application that wants proportional UI text, like a desktop chat app,
 returns `true` from `Application::native_sans` (or calls
-`Runtime::native_sans`): its native surfaces are then drawn in bundled Inter
+`Runtime::native_sans`): its native surfaces are then drawn in bundled Geist
 (`Surface::with_ui_sans`), and text marked `mono` keeps the terminal face.
-Because Inter ships with CORE, `terminal_graphics::text::ui_sans_width`
+Because Geist ships with CORE, `terminal_graphics::text::ui_sans_width`
 measures exactly what the frontend draws, over SSH too; lay out wrapped and
 truncated text with it rather than a per-character estimate.
 Updating an SSH host does not update a running frontend: reconnect with the

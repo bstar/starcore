@@ -13,12 +13,12 @@ use super::canvas::Canvas as Pixmap;
 use super::protocol::{Component, ImageScale, Rect, Scene};
 use crate::image::{ImageDecoder as _, RgbaImage};
 
-/// Inter, the UI sans: a close match for the system fonts of macOS and iOS,
+/// Geist, the UI sans: crisp at small sizes and clearly proportional,
 /// bundled so text measures the same in the application and the frontend.
-pub(crate) const UI_SANS: &str = "Inter";
+pub(crate) const UI_SANS: &str = "Geist";
 pub(crate) const UI_SANS_FONTS: [&[u8]; 2] = [
-    include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
-    include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../../assets/fonts/Geist-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Geist-SemiBold.ttf"),
 ];
 /// Bold UI sans text is semibold, as on macOS.
 pub(crate) const UI_SANS_BOLD: Weight = Weight::SEMIBOLD;
