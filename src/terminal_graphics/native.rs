@@ -3226,7 +3226,15 @@ mod tests {
                     .filter(|pixel| pixel[3] != 0)
                     .count()
             };
-            assert_eq!(ink(&canvas), ink(&tall), "clipped glyphs at {height}px");
+            // Core Text's smoothed fringes can differ by a pixel between two
+            // placements of the same text; a clipped row would lose dozens.
+            let slack = if cfg!(target_os = "macos") { 2 } else { 0 };
+            assert!(
+                ink(&canvas).abs_diff(ink(&tall)) <= slack,
+                "clipped glyphs at {height}px: {} of {}",
+                ink(&canvas),
+                ink(&tall)
+            );
         }
     }
 

@@ -14,6 +14,8 @@ mod cell_video;
 pub mod cells;
 pub mod client;
 pub mod clipboard;
+#[cfg(target_os = "macos")]
+mod core_text;
 mod drop_bridge;
 pub mod embedded_input;
 mod font;

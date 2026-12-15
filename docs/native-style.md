@@ -91,8 +91,10 @@ ignore faces and draw the node at its bold flag.
 UI sans text is drawn unhinted at fractional positions with grayscale
 coverage, as macOS draws it: outlines are darkened by 0.0121 of the size (at
 most 0.3 pixels), and coverage blends in display space, so light and dark text
-keep the same weight. Choose the weight a design calls for; the renderer adds
-no extra weight for the background.
+keep the same weight. On macOS, Core Text rasterises those glyphs instead,
+with the system's own font smoothing; shaping and positions still come from
+the bundled fonts, so widths are the same everywhere. Choose the weight a
+design calls for; the renderer adds no extra weight for the background.
 Updating an SSH host does not update a running frontend: reconnect with the
 current display-side helper before comparing rendering across machines.
 A property field keeps its label, value, hover and hit target aligned; read-only

@@ -5,6 +5,8 @@
 //! As macOS does, every outline is darkened by a fraction of a pixel that
 //! grows with size and stops at 0.3 pixels, whatever the colours: stems stay
 //! solid at small sizes while advances, and so measured widths, are unchanged.
+//! On a Mac, Core Text draws the outline glyphs instead, with the system's
+//! own font smoothing; see `core_text`.
 use std::collections::HashMap;
 
 use cosmic_text::{CacheKey, FontSystem};
@@ -25,6 +27,8 @@ const MAX_IMAGES: usize = 8192;
 #[derive(Default)]
 pub(super) struct Glyphs {
     context: ScaleContext,
+    #[cfg(target_os = "macos")]
+    core_text: super::core_text::CoreText,
     images: HashMap<(CacheKey, bool), Option<Image>>,
 }
 
@@ -42,11 +46,24 @@ impl Glyphs {
             self.images.clear();
         }
         let context = &mut self.context;
-        let Some(image) = self
-            .images
-            .entry((key, subpixel))
-            .or_insert_with(|| render(fonts, context, key, subpixel))
-        else {
+        #[cfg(target_os = "macos")]
+        let core_text = &mut self.core_text;
+        let Some(image) = self.images.entry((key, subpixel)).or_insert_with(|| {
+            let image = render(fonts, context, key, subpixel);
+            // On a Mac, Core Text draws outline glyphs as the system does;
+            // colour glyphs and RGB coverage stay with swash.
+            #[cfg(target_os = "macos")]
+            if !subpixel && image.as_ref().is_some_and(|i| i.content == Content::Mask) {
+                if let Some(drawn) = fonts.get_font(key.font_id).and_then(|font| {
+                    (font.as_swash().offset == 0)
+                        .then(|| core_text.render(font.data(), key))
+                        .flatten()
+                }) {
+                    return Some(drawn);
+                }
+            }
+            image
+        }) else {
             return;
         };
         let (left, top) = (image.placement.left, -image.placement.top);

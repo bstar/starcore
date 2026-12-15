@@ -57,6 +57,10 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 - UI sans text is drawn as macOS draws it: outlines are darkened by 0.0121 of
   the size, at most 0.3 pixels, and coverage blends in display space for light
   and dark text alike. Grid text keeps its linear-light blend.
+- On macOS, outline glyphs off the terminal grid are rasterised by Core Text,
+  with the system's font smoothing. cosmic-text still shapes and places them
+  from the bundled fonts, so widths match other platforms exactly. Colour
+  glyphs and font collections keep the swash rasteriser.
 
 ### Fixed
 
