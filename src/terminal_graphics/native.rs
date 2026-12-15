@@ -13,16 +13,16 @@ use super::canvas::Canvas as Pixmap;
 use super::protocol::{Component, ImageScale, Rect, Scene};
 use crate::image::{ImageDecoder as _, RgbaImage};
 
-/// Geist, the UI sans: crisp at small sizes and clearly proportional,
+/// Inter, the UI sans: drawn for screens, crisp at small sizes and clearly proportional,
 /// bundled so text measures the same in the application and the frontend.
-pub(crate) const UI_SANS: &str = "Geist";
+pub(crate) const UI_SANS: &str = "Inter";
 /// Regular, Medium, SemiBold and Bold: text asks for any weight and gets
 /// the nearest drawn one, never a synthesised bold.
 pub(crate) const UI_SANS_FONTS: [&[u8]; 4] = [
-    include_bytes!("../../assets/fonts/Geist-Regular.ttf"),
-    include_bytes!("../../assets/fonts/Geist-Medium.ttf"),
-    include_bytes!("../../assets/fonts/Geist-SemiBold.ttf"),
-    include_bytes!("../../assets/fonts/Geist-Bold.ttf"),
+    include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Inter-Medium.ttf"),
+    include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../../assets/fonts/Inter-Bold.ttf"),
 ];
 
 const FONTS: [&[u8]; 4] = [

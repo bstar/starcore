@@ -218,7 +218,7 @@ mod tests {
         buffer.set_text(
             &mut fonts,
             "Hamburgefonstiv 0123",
-            &Attrs::new().family(Family::Name("Geist")),
+            &Attrs::new().family(Family::Name(super::super::native::UI_SANS)),
             Shaping::Advanced,
         );
         buffer.shape_until_scroll(&mut fonts, false);
@@ -249,7 +249,10 @@ mod tests {
                     let (sx, sy, s_ink) = centroid(&reference);
                     let (cx, cy, c_ink) = centroid(&image);
                     assert!((sx - cx).abs() < 0.25, "x {sx} vs {cx} for {key:?}");
-                    assert!((sy - cy).abs() < 0.25, "y {sy} vs {cy} for {key:?}");
+                    // Core Text draws small lowercase up to half a pixel
+                    // taller than the outline (Inter at 13 px); a misplaced
+                    // row would still be a whole pixel out.
+                    assert!((sy - cy).abs() < 0.5, "y {sy} vs {cy} for {key:?}");
                     // Font smoothing adds a little weight, never a lot.
                     assert!(
                         c_ink >= s_ink * 0.95 && c_ink <= s_ink * 1.6,

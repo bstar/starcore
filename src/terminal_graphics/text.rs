@@ -1,7 +1,7 @@
 //! Text measurement for applications that lay out native text themselves.
 //!
 //! A surface marked [`Surface::ui_sans`](crate::native_surface::Surface::ui_sans)
-//! is drawn in the bundled UI sans face (Geist). Because the face ships with
+//! is drawn in the bundled UI sans face (Inter). Because the face ships with
 //! the library, these widths match what the frontend draws, locally and over
 //! SSH alike.
 use std::collections::HashMap;
@@ -89,7 +89,7 @@ fn shaped(fonts: &mut FontSystem, text: &str, size: f32, face: TextFace) -> f32 
 
 /// Optical tracking for UI sans text declared at `size` pixels, in ems:
 /// small text opens up to stay legible, display text closes up so its
-/// letters hold together, as Geist's own type scale sets it.
+/// letters hold together, close to Inter's dynamic metrics.
 pub fn optical_tracking(size: f32) -> f32 {
     match size {
         s if s < 12.5 => 0.01,
@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn stylistic_sets_change_the_letters() {
-        // Geist's sets swap alternates in; at least one changes a width.
+        // Inter's sets swap alternates in; at least one changes a width.
         let base = ui_sans_width("aGgjlty1", 20., false);
         let set = (1..=11).any(|n| {
             (ui_sans_face_width("aGgjlty1", 20., TextFace::default().with_set(n), false) - base)

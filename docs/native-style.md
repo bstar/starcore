@@ -76,15 +76,15 @@ terminal grid. Applications must not substitute their own fonts or renderers.
 it is not the fleet UI default. Font choice participates in the glyph cache.
 An application that wants proportional UI text, like a desktop chat app,
 returns `true` from `Application::native_sans` (or calls
-`Runtime::native_sans`): its native surfaces are then drawn in bundled Geist
+`Runtime::native_sans`): its native surfaces are then drawn in bundled Inter
 (`Surface::with_ui_sans`), and text marked `mono` keeps the terminal face.
-Because Geist ships with CORE, `terminal_graphics::text::ui_sans_width`
+Because Inter ships with CORE, `terminal_graphics::text::ui_sans_width`
 measures exactly what the frontend draws, over SSH too; lay out wrapped and
 truncated text with it rather than a per-character estimate.
-Geist is bundled at Regular, Medium, SemiBold and Bold. A text node takes a
+Inter is bundled at Regular, Medium, SemiBold and Bold. A text node takes a
 `TextFace` after it is added (`Surface::face`): a weight, tabular figures for
 counts and clocks, tracking in thousandths of an em, case-sensitive forms and
-Geist's stylistic sets. Every size also gets optical tracking, open at small
+Inter's stylistic sets. Every size also gets optical tracking, open at small
 sizes and closed at display sizes. Measure faced text with
 `text::ui_sans_face_width`, which shapes it the same way. Older frontends
 ignore faces and draw the node at its bold flag.

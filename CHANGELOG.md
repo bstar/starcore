@@ -10,13 +10,13 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ### Added
 
-- UI sans text has faces. Geist ships at Regular, Medium, SemiBold and Bold,
+- UI sans text has faces. Inter ships at Regular, Medium, SemiBold and Bold,
   and `native_surface::TextFace` sets a text node's weight, tabular figures,
   tracking, case-sensitive forms and stylistic sets (`Surface::face`,
   `Surface::text_faces`). `text::ui_sans_face_width` measures faced text.
   Older frontends ignore faces.
 - UI sans text is tracked for its size: open below 13 px, closed from 16 px
-  up, as Geist's own type scale sets it. Widths from `ui_sans_width` follow.
+  up, close to Inter's dynamic metrics. Widths from `ui_sans_width` follow.
 
 - `theme::desktop`: the period desktop a program runs on. STAR/WM (starwm) writes
   `$XDG_STATE_HOME/star/desktop/<display>.toml` naming its scheme, a STAR
@@ -51,6 +51,9 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ### Changed
 
+- The bundled UI sans is Inter 4.1 (Regular, Medium, SemiBold, Bold) in
+  place of Geist: drawn for screens, it is closer to the system UI faces of
+  macOS and holds its shapes at 11 to 13 px.
 - UI sans text is drawn with grayscale coverage instead of RGB subpixel
   coverage: frames are shown on displays of any density and subpixel order,
   often scaled, where colour fringes read as blur.

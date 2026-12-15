@@ -302,7 +302,7 @@ pub struct Surface {
     /// Older peers ignore this additive presentation hint.
     #[serde(default, skip_serializing_if = "is_false")]
     pub ui_font: bool,
-    /// Draw proportional text in the bundled UI sans (Geist) instead of the
+    /// Draw proportional text in the bundled UI sans (Inter) instead of the
     /// terminal font; monospace text keeps the terminal font. Measure it with
     /// `terminal_graphics::text::ui_sans_width`. Older peers ignore this
     /// additive presentation hint and use the terminal font.
@@ -466,7 +466,7 @@ impl Surface {
         self.ui_font = false;
         self
     }
-    /// Proportional text in the bundled UI sans (Geist).
+    /// Proportional text in the bundled UI sans (Inter).
     pub fn with_ui_sans(mut self) -> Self {
         self.ui_sans = true;
         self
