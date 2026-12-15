@@ -1,6 +1,10 @@
 //! Glyph images for proportional UI text: unhinted outlines at the shaped
 //! fractional positions, so letters keep the font's own spacing and shapes,
 //! with RGB subpixel coverage where the caller can use it.
+//!
+//! As macOS does, every outline is darkened by a fraction of a pixel that
+//! grows with size and stops at 0.3 pixels, whatever the colours: stems stay
+//! solid at small sizes while advances, and so measured widths, are unchanged.
 use std::collections::HashMap;
 
 use cosmic_text::{CacheKey, FontSystem};
@@ -72,6 +76,12 @@ impl Glyphs {
     }
 }
 
+/// How much an outline at `size` pixels is darkened: Core Graphics' amount,
+/// 0.0121 of the size, up to 0.3 pixels.
+pub(super) fn stem_darkening(size: f32) -> f32 {
+    (size * 0.0121).min(0.3)
+}
+
 fn render(
     fonts: &mut FontSystem,
     context: &mut ScaleContext,
@@ -79,9 +89,10 @@ fn render(
     subpixel: bool,
 ) -> Option<Image> {
     let font = fonts.get_font(key.font_id)?;
+    let size = f32::from_bits(key.font_size_bits);
     let mut scaler = context
         .builder(font.as_swash())
-        .size(f32::from_bits(key.font_size_bits))
+        .size(size)
         .hint(false)
         .build();
     Render::new(&[
@@ -95,6 +106,7 @@ fn render(
         Format::Alpha
     })
     .offset(Vector::new(key.x_bin.as_float(), key.y_bin.as_float()))
+    .embolden(stem_darkening(size))
     .render(&mut scaler, key.glyph_id)
 }
 
@@ -137,5 +149,12 @@ mod tests {
         assert!(!gray.is_empty() && !rgb.is_empty());
         assert!(gray.iter().all(|(_, _, c)| c[0] == c[1] && c[1] == c[2]));
         assert!(rgb.iter().any(|(_, _, c)| c[0] != c[2]));
+    }
+
+    #[test]
+    fn stems_darken_with_size_up_to_a_limit() {
+        assert!((stem_darkening(13.) - 0.1573).abs() < 1e-3);
+        assert!(stem_darkening(10.) < stem_darkening(13.));
+        assert_eq!(stem_darkening(48.), 0.3);
     }
 }

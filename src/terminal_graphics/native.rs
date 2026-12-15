@@ -493,10 +493,14 @@ fn blend_text(fg: [u8; 3], bg: [u8; 3], coverage: u8) -> [u8; 3] {
     }
 }
 
-/// [`blend_text`] with its own coverage for each channel, for RGB subpixel
-/// glyphs.
-fn blend_text_rgb(fg: [u8; 3], bg: [u8; 3], coverage: [u8; 3]) -> [u8; 3] {
-    std::array::from_fn(|i| blend_text(fg, bg, coverage[i])[i])
+/// Coverage blended in display (sRGB) space whatever the colours, as macOS
+/// draws text: light letters on a dark ground keep the weight dark ones have
+/// on a light ground, rather than swelling as a linear-light blend makes them.
+fn blend_display(fg: [u8; 3], bg: [u8; 3], coverage: u8) -> [u8; 3] {
+    let a = u32::from(coverage);
+    std::array::from_fn(|i| {
+        ((u32::from(fg[i]) * a + u32::from(bg[i]) * (255 - a) + 127) / 255) as u8
+    })
 }
 
 fn blend_text_channel(fg: u8, bg: u8, coverage: u8) -> u8 {
@@ -1285,6 +1289,16 @@ impl Painter {
             canvas.data_mut()
         };
         let mut ink_end = None::<f32>;
+        // Grid text keeps the terminal's linear-light blend; UI sans text
+        // blends in display space, as macOS draws it.
+        let display_blend = self.terminal_grid.is_none();
+        let blend = move |fg: [u8; 3], bg: [u8; 3], coverage: u8| {
+            if display_blend {
+                blend_display(fg, bg, coverage)
+            } else {
+                blend_text(fg, bg, coverage)
+            }
+        };
         // `ink` is the glyph colour, `cover` its coverage per channel: equal
         // for grayscale glyphs, apart for RGB subpixel ones.
         let mut plot = |px: i32, py: i32, ink: [u8; 3], cover: [u8; 3]| {
@@ -1329,18 +1343,15 @@ impl Painter {
                         .unwrap_or(0)
                         .min(255) as u8
                 });
-                let straight = blend_text(ink, background, coverage);
+                let straight = blend(ink, background, coverage);
                 for c in 0..3 {
                     pixels[offset + c] = ((u32::from(straight[c]) * alpha + 127) / 255) as u8;
                 }
                 pixels[offset + 3] = alpha as u8;
                 return;
             }
-            let blended = blend_text_rgb(
-                ink,
-                [pixels[offset], pixels[offset + 1], pixels[offset + 2]],
-                cover,
-            );
+            let ground = [pixels[offset], pixels[offset + 1], pixels[offset + 2]];
+            let blended: [u8; 3] = std::array::from_fn(|c| blend(ink, ground, cover[c])[c]);
             pixels[offset..offset + 3].copy_from_slice(&blended);
         };
         let mut draw_pixel = |px: i32, py: i32, color: Color| {
@@ -3097,6 +3108,14 @@ mod tests {
                 && p[2] == 255),
             "rounded edges stay white at partial alpha"
         );
+    }
+
+    #[test]
+    fn ui_text_blends_in_display_space_for_either_polarity() {
+        assert_eq!(blend_display([255; 3], [0; 3], 128), [128; 3]);
+        assert_eq!(blend_display([0; 3], [255; 3], 128), [127; 3]);
+        assert_eq!(blend_display([10, 20, 30], [200; 3], 255), [10, 20, 30]);
+        assert_eq!(blend_display([10, 20, 30], [200; 3], 0), [200; 3]);
     }
 
     #[test]

@@ -88,6 +88,11 @@ Geist's stylistic sets. Every size also gets optical tracking, open at small
 sizes and closed at display sizes. Measure faced text with
 `text::ui_sans_face_width`, which shapes it the same way. Older frontends
 ignore faces and draw the node at its bold flag.
+UI sans text is drawn unhinted at fractional positions with grayscale
+coverage, as macOS draws it: outlines are darkened by 0.0121 of the size (at
+most 0.3 pixels), and coverage blends in display space, so light and dark text
+keep the same weight. Choose the weight a design calls for; the renderer adds
+no extra weight for the background.
 Updating an SSH host does not update a running frontend: reconnect with the
 current display-side helper before comparing rendering across machines.
 A property field keeps its label, value, hover and hit target aligned; read-only

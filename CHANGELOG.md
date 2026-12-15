@@ -54,6 +54,9 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 - UI sans text is drawn with grayscale coverage instead of RGB subpixel
   coverage: frames are shown on displays of any density and subpixel order,
   often scaled, where colour fringes read as blur.
+- UI sans text is drawn as macOS draws it: outlines are darkened by 0.0121 of
+  the size, at most 0.3 pixels, and coverage blends in display space for light
+  and dark text alike. Grid text keeps its linear-light blend.
 
 ### Fixed
 
