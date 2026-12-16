@@ -92,6 +92,10 @@ struct Layer {
 #[derive(Default)]
 pub(crate) struct Frontend {
     layers: HashMap<String, Layer>,
+    /// Cells a retired or moved grid left behind. The host terminal keeps
+    /// them until they are written over, and they show through any part of
+    /// the chrome's transparent hole the new grid does not cover.
+    stale: Vec<Rect>,
     cursor: Option<[u16; 2]>,
     cursor_dirty: bool,
 }
@@ -100,6 +104,7 @@ impl Frontend {
         frame.validate()?;
         if frame.complete {
             // Native grids cannot overlap: retire the previous tab/split.
+            let stale = &mut self.stale;
             self.layers.retain(|_, layer| {
                 let a = layer.frame.rect;
                 let b = frame.rect;
@@ -107,8 +112,12 @@ impl Frontend {
                     && u32::from(b.x) < u32::from(a.x) + u32::from(a.width)
                     && u32::from(a.y) < u32::from(b.y) + u32::from(b.height)
                     && u32::from(b.y) < u32::from(a.y) + u32::from(a.height);
-                layer.frame.stream == frame.stream
-                    || (!overlap && layer.frame.generation == frame.generation)
+                let keep = layer.frame.stream == frame.stream
+                    || (!overlap && layer.frame.generation == frame.generation);
+                if (!keep || layer.frame.rect != b) && layer.visible {
+                    stale.push(a);
+                }
+                keep
             });
             ensure!(
                 self.layers.contains_key(&frame.stream) || self.layers.len() < 8,
@@ -166,6 +175,30 @@ impl Frontend {
         }
         let mut cursor = None;
         let mut began = false;
+        if !self.stale.is_empty() {
+            out.write_all(b"\x1b[?2026h\x1b[?25l\x1b[?7l\x1b[0m")?;
+            began = true;
+            for rect in self.stale.drain(..) {
+                let right = (rect.x + rect.width).min(viewport.columns);
+                let bottom = (rect.y + rect.height).min(viewport.rows);
+                if rect.x >= right {
+                    continue;
+                }
+                for y in rect.y..bottom {
+                    write!(
+                        out,
+                        "\x1b[{};{}H\x1b[{}X",
+                        y + 1,
+                        rect.x + 1,
+                        right - rect.x
+                    )?;
+                }
+            }
+            // A blank may have crossed a grid that is still showing.
+            for layer in self.layers.values_mut() {
+                layer.dirty.fill(true);
+            }
+        }
         for layer in self.layers.values_mut() {
             let rect = layer.frame.rect;
             let visible = layer.frame.generation == viewport.generation
@@ -343,6 +376,46 @@ mod tests {
         let mut wire = vec![];
         frontend.present(&scene, scene.viewport, &mut wire).unwrap();
         assert_eq!(wire, b"\x1b[0m\x1b[?7h\x1b[?25l");
+    }
+    #[test]
+    fn a_moved_grid_blanks_the_cells_it_left() {
+        let first = frame();
+        let scene_first = scene(&first);
+        let mut frontend = Frontend::default();
+        frontend.receive(first.clone()).unwrap();
+        frontend
+            .present(&scene_first, scene_first.viewport, &mut vec![])
+            .unwrap();
+        let mut moved = first;
+        moved.rect.x += 2;
+        let scene_moved = scene(&moved);
+        frontend.receive(moved).unwrap();
+        let mut wire = vec![];
+        frontend
+            .present(&scene_moved, scene_moved.viewport, &mut wire)
+            .unwrap();
+        let wire = String::from_utf8(wire).unwrap();
+        let blank = wire.find("\x1b[3;4H\x1b[8X").expect("Old rows blanked");
+        assert!(wire.contains("\x1b[4;4H\x1b[8X"));
+        assert!(
+            blank < wire.find("\x1b[3;6H").unwrap(),
+            "Blank before the new rows"
+        );
+        assert!(wire.contains("\x1b[3;6H") && wire.contains("\x1b[4;6H"));
+        let mut wire = vec![];
+        frontend
+            .present(&scene_moved, scene_moved.viewport, &mut wire)
+            .unwrap();
+        assert!(wire.is_empty(), "Blanks once");
+    }
+    #[test]
+    fn a_grid_never_drawn_leaves_nothing_to_blank() {
+        let mut frontend = Frontend::default();
+        frontend.receive(frame()).unwrap();
+        let mut next = frame();
+        next.rect.x += 2;
+        frontend.receive(next).unwrap();
+        assert!(frontend.stale.is_empty());
     }
     #[test]
     fn unsafe_text_and_invalid_cell_bounds_are_rejected() {
