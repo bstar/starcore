@@ -147,7 +147,7 @@ impl Canvas {
             );
             self.scene.push_layer(
                 Fill::NonZero,
-                vello::peniko::Compose::Clear,
+                vello::peniko::Compose::DestOut,
                 1.,
                 affine(t),
                 &rect,

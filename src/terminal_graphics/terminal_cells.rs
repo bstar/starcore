@@ -444,6 +444,10 @@ mod tests {
         eprintln!("native terminal GPU renderer: {:?}", renderer.backend());
         assert_eq!(image.get_pixel(35, 45)[3], 0);
         assert_eq!(image.get_pixel(5, 5)[3], 255);
+        // The hole spans x 30..110. The GPU rasterizes in 16px tiles; the
+        // chrome sharing a tile with the hole's edges must stay opaque.
+        assert_eq!(image.get_pixel(29, 45)[3], 255);
+        assert_eq!(image.get_pixel(110, 45)[3], 255);
     }
     #[test]
     fn native_terminal_component_punches_a_hole_in_graphical_chrome() {
