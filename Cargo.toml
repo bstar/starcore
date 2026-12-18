@@ -57,7 +57,7 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFData"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs", "process", "time", "termios"], optional = true }
+rustix = { version = "1", features = ["fs", "process", "stdio", "time", "termios"], optional = true }
 
 [build-dependencies]
 pkg-config = "0.3"

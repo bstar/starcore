@@ -67,6 +67,11 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ### Fixed
 
+- The graphical frontend no longer stops presenting when the pointer leaves
+  a Kitty window. crossterm drops Kitty's mouse-leave report, which it cannot
+  parse, and then blocked reading stdin until the next input arrived.
+  Terminal input is now read through a non-blocking description of the
+  terminal, separate from the one frames are written to.
 - A graphical session no longer freezes when a frontend loses one presentation
   acknowledgement. The server sends the next scene after 500 ms without one,
   and logs the lost revision. Before, the picture stopped until the pointer

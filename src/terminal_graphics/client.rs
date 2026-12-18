@@ -356,6 +356,57 @@ impl Drop for TerminalGuard {
         let _ = crate::term::restore();
     }
 }
+/// Reads terminal input through a non-blocking description of the terminal.
+///
+/// crossterm reads stdin until a read would block, and drops a sequence it
+/// cannot parse without producing an event. On a blocking stdin it then waits
+/// in `read` for the next input, so the main loop stops presenting until the
+/// user types or moves the mouse over the window. Kitty's mouse-leave report
+/// (SGR button code 288, sent when the pointer leaves the window under pixel
+/// mouse reporting) is such a sequence. stdin and stdout usually share one
+/// open file description, so stdin cannot be made non-blocking in place
+/// without making frame writes fail with `WouldBlock`. Instead fd 0 is pointed
+/// at a separate non-blocking open of the same terminal, and the original is
+/// restored on drop.
+struct NonBlockingInput {
+    saved: Option<rustix::fd::OwnedFd>,
+}
+impl NonBlockingInput {
+    fn install() -> Self {
+        Self {
+            saved: Self::reopen()
+                .inspect_err(|error| {
+                    tracing::warn!(%error, "Terminal input stays blocking; an unparsed sequence can stall the frontend")
+                })
+                .ok(),
+        }
+    }
+
+    fn reopen() -> io::Result<rustix::fd::OwnedFd> {
+        use rustix::fs::{fstat, open, Mode, OFlags};
+        let stdin = rustix::stdio::stdin();
+        // Open the terminal by name. /dev/tty would reach the same device, but
+        // fstat reports /dev/tty's own device number for it.
+        let tty = open(
+            rustix::termios::ttyname(stdin, Vec::new())?,
+            OFlags::RDWR | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        if fstat(&tty)?.st_rdev != fstat(stdin)?.st_rdev {
+            return Err(io::Error::other("the terminal named by stdin is another device"));
+        }
+        let saved = rustix::io::fcntl_dupfd_cloexec(stdin, 3)?;
+        rustix::stdio::dup2_stdin(&tty)?;
+        Ok(saved)
+    }
+}
+impl Drop for NonBlockingInput {
+    fn drop(&mut self) {
+        if let Some(saved) = self.saved.take() {
+            let _ = rustix::stdio::dup2_stdin(&saved);
+        }
+    }
+}
 struct PresenterGuard(KittyPresenter);
 impl std::ops::Deref for PresenterGuard {
     type Target = KittyPresenter;
@@ -980,6 +1031,7 @@ fn run_impl_with(
     let _guard = TerminalGuard;
     let _pixel_mouse = super::mouse::Mode::enable(capabilities.pixel_mouse)?;
     let _paste_events = PasteEvents::enable(paste_events)?;
+    let _input = NonBlockingInput::install();
     use std::io::Write;
     let mut presenter = PresenterGuard(KittyPresenter::default());
     let mut pointer = super::pointer::Pointer::default();
