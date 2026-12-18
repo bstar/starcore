@@ -2,7 +2,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -344,6 +344,68 @@ impl Drop for SocketGuard {
     }
 }
 
+/// Held by a session server while a window is attached.
+///
+/// An exclusive session refuses a second window. Probing this lock lets an
+/// application decide before connecting whether to attach or to open the new
+/// window some other way, including through a terminal bridge that only
+/// relays bytes.
+struct WindowLock {
+    file: Option<fs::File>,
+    held: bool,
+}
+impl WindowLock {
+    fn new(socket: &Path) -> Self {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(window_lock_path(socket))
+            .inspect_err(|error| tracing::debug!(%error, "Session window lock unavailable"))
+            .ok();
+        Self { file, held: false }
+    }
+
+    /// Hold the lock while `attached`. A probe can hold it for a moment, so a
+    /// failed attempt is retried on the next call.
+    fn set(&mut self, attached: bool) {
+        use rustix::fs::{flock, FlockOperation};
+        let Some(file) = &self.file else { return };
+        if attached != self.held {
+            let operation = if attached {
+                FlockOperation::NonBlockingLockExclusive
+            } else {
+                FlockOperation::Unlock
+            };
+            if flock(file, operation).is_ok() {
+                self.held = attached;
+            }
+        }
+    }
+}
+
+fn window_lock_path(socket: &Path) -> PathBuf {
+    socket.with_extension("window")
+}
+
+/// Whether the session `name` under `root` has a window attached right now.
+///
+/// False when no server holds the session or the server predates this lock.
+pub fn has_window(root: &Path, name: &str) -> bool {
+    use rustix::fs::{flock, FlockOperation};
+    let Ok(path) = socket_path(root, name) else {
+        return false;
+    };
+    let Ok(file) = fs::File::open(window_lock_path(&path)) else {
+        return false;
+    };
+    match flock(&file, FlockOperation::NonBlockingLockShared) {
+        Ok(()) => false,
+        Err(error) => error == rustix::io::Errno::WOULDBLOCK,
+    }
+}
+
 pub fn serve(root: &Path, name: &str, controller: impl Controller) -> Result<()> {
     serve_with_policy(root, name, controller, false)
 }
@@ -371,6 +433,8 @@ fn serve_with_policy(
     }
     let listener = UnixListener::bind(&path)?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    let mut window = WindowLock::new(&path);
+    let _window_guard = SocketGuard(window_lock_path(&path));
     let _guard = SocketGuard(path);
     listener.set_nonblocking(true)?;
     let epoch = format!(
@@ -404,6 +468,7 @@ fn serve_with_policy(
     )]);
     let wake = controller.wake();
     loop {
+        window.set(peer.is_some());
         let start = Instant::now();
         match listener.accept() {
             Ok((socket, _)) => {
@@ -1289,6 +1354,23 @@ mod tests {
         assert!(!budget.ready(2));
         budget.presented(2, 2);
         assert!(budget.ready(2));
+    }
+
+    #[test]
+    fn window_lock_reports_an_attached_window() {
+        let root = tempfile::tempdir().unwrap();
+        let socket = socket_path(root.path(), "player").unwrap();
+        assert!(!has_window(root.path(), "player"));
+        let mut window = WindowLock::new(&socket);
+        assert!(!has_window(root.path(), "player"));
+        window.set(true);
+        assert!(has_window(root.path(), "player"));
+        assert!(!has_window(root.path(), "other"));
+        window.set(false);
+        assert!(!has_window(root.path(), "player"));
+        window.set(true);
+        drop(window);
+        assert!(!has_window(root.path(), "player"));
     }
 
     #[test]

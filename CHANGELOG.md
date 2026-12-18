@@ -10,6 +10,10 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ### Added
 
+- `session::has_window` reports whether a session server has a window
+  attached. The server holds an advisory lock on `<session>.window` while one
+  is, so an application can open another window on its own session instead of
+  being refused by an exclusive one, including through a terminal bridge.
 - UI sans text has faces. Inter ships at Regular, Medium, SemiBold and Bold,
   and `native_surface::TextFace` sets a text node's weight, tabular figures,
   tracking, case-sensitive forms and stylistic sets (`Surface::face`,
