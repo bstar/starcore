@@ -15,6 +15,11 @@ use super::protocol::*;
 /// Implemented by application UI controllers, never by the renderer.
 /// The session tick while no live producer is active.
 const QUIET_TICK: Duration = Duration::from_millis(33);
+/// How long a sent scene may wait for its presentation acknowledgement before
+/// the next one goes out anyway. A frontend that loses an acknowledgement
+/// (a frame it dropped or replaced) would otherwise freeze the session until
+/// something else made it repaint, such as the pointer moving over it.
+const PRESENTATION_TIMEOUT: Duration = Duration::from_millis(500);
 pub trait Controller {
     fn tick(&mut self);
     /// Quiet applications can avoid rebuilding unchanged scenes. Input and
@@ -126,12 +131,22 @@ struct PresentationBudget {
 impl PresentationBudget {
     fn ready(&self, generation: u64) -> bool {
         !self.enabled
-            || self
-                .outstanding
-                .is_none_or(|(_, old, _, _)| old != generation)
+            || self.outstanding.is_none_or(|(_, old, started, _)| {
+                old != generation || started.elapsed() >= PRESENTATION_TIMEOUT
+            })
     }
     fn sent(&mut self, revision: u64, generation: u64, bytes: usize) {
         if self.enabled {
+            if let Some((lost, geometry, started, _)) = self.outstanding {
+                if geometry == generation {
+                    tracing::warn!(
+                        revision = lost,
+                        generation,
+                        waited_ms = started.elapsed().as_millis(),
+                        "Scene presentation was never acknowledged; sending the next scene"
+                    );
+                }
+            }
             self.outstanding = Some((revision, generation, Instant::now(), bytes));
         }
     }
@@ -1274,6 +1289,22 @@ mod tests {
         assert!(!budget.ready(2));
         budget.presented(2, 2);
         assert!(budget.ready(2));
+    }
+
+    #[test]
+    fn lost_presentation_acknowledgement_expires() {
+        let mut budget = PresentationBudget {
+            enabled: true,
+            ..Default::default()
+        };
+        budget.sent(1, 1, 4096);
+        assert!(!budget.ready(1));
+        budget.outstanding.as_mut().unwrap().2 = Instant::now() - PRESENTATION_TIMEOUT;
+        assert!(budget.ready(1));
+        budget.sent(2, 1, 4096);
+        assert!(!budget.ready(1));
+        budget.presented(2, 1);
+        assert!(budget.ready(1));
     }
 
     #[test]

@@ -67,6 +67,10 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ### Fixed
 
+- A graphical session no longer freezes when a frontend loses one presentation
+  acknowledgement. The server sends the next scene after 500 ms without one,
+  and logs the lost revision. Before, the picture stopped until the pointer
+  moved over the window and forced a repaint.
 - Surround movie audio reaches ALSA/PipeWire in ALSA's channel order. 5.1 and
   7.1 were sent in FFmpeg's order, so the centre (dialogue) played as
   rear-left and a stereo downmix put speech in the left ear alone.
