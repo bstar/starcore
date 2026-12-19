@@ -165,3 +165,5 @@ The widget and its cell fallback are available with no optional features.
 negotiated `native_skins` capability with `with_native_skins`. Classic keeps its
 calibrated default; imported palettes override built-ins. Applications own theme
 persistence and any separate media/recording background.
+
+Apps implementing Playtronics must follow the [Playtronics application theme](playtronics/README.md).

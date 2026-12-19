@@ -6,6 +6,7 @@ where the shape of the API is not the interesting question.
 - `application-ui.md` — retained application UI, shared commands, bounded content
   and the 0.13 renovation candidate.
 - `gpu-renderer.md` — optional hardware scene rendering, fallback behavior and measured limits.
+- [Playtronics application theme](playtronics/README.md) — shared visual requirements and acceptance checks for native and cells presentations.
 - `themes.md` — the theme file format, the derivation chain, and how an
   application adds tables of its own. *(with the theme modules)*
 - `graphics.md` — capability probing, the protocols, cache keys, and the rules
