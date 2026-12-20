@@ -10,7 +10,7 @@ pub struct VideoPresenter {
     next: u32,
     local_files: bool,
     stalled_since: Option<std::time::Instant>,
-    signature: Option<(Rect, Viewport, Arc<RgbaImage>)>,
+    signature: Option<(Rect, Viewport, u16, Arc<RgbaImage>)>,
     presented_at: Option<std::time::Instant>,
     previous: Option<u32>,
     background: Option<(Rect, [u8; 3], u32)>,
@@ -102,6 +102,48 @@ impl VideoPresenter {
         source.width -= source.x + trim(height, &|edge| column(width - 1 - edge));
         source
     }
+    fn image_zoom(scene: &Scene, id: &str) -> u16 {
+        scene
+            .components
+            .iter()
+            .find_map(|component| match component {
+                Component::Image { id: key, zoom, .. } if key == id => Some(*zoom),
+                _ => None,
+            })
+            .unwrap_or(100)
+    }
+
+    // Kitty places a separate video layer above the native renderer. Apply
+    // the same centered zoom as the still frame using Kitty source coordinates,
+    // so playback needs neither a resampled buffer nor an oversized placement.
+    fn zoomed_source(
+        mut source: SourceRect,
+        rect: Rect,
+        viewport: Viewport,
+        zoom: u16,
+    ) -> SourceRect {
+        if zoom <= 100
+            || rect.width == 0
+            || rect.height == 0
+            || source.width == 0
+            || source.height == 0
+        {
+            return source;
+        }
+        let w = f64::from(rect.width) * f64::from(viewport.width) / f64::from(viewport.columns);
+        let h = f64::from(rect.height) * f64::from(viewport.height) / f64::from(viewport.rows);
+        let scale = (w / f64::from(source.width)).min(h / f64::from(source.height))
+            * f64::from(zoom)
+            / 100.;
+        let width = (w / scale).round().clamp(1., f64::from(source.width)) as u32;
+        let height = (h / scale).round().clamp(1., f64::from(source.height)) as u32;
+        source.x += (source.width - width) / 2;
+        source.y += (source.height - height) / 2;
+        source.width = width;
+        source.height = height;
+        source
+    }
+
     fn fitted_rect(rect: Rect, source: SourceRect, viewport: Viewport) -> Rect {
         let cw = f64::from(viewport.width) / f64::from(viewport.columns);
         let ch = f64::from(viewport.height) / f64::from(viewport.rows);
@@ -246,7 +288,13 @@ impl VideoPresenter {
         // Clip the live layer with small chrome overlays. Source frames stay
         // untouched, avoiding a full-resolution copy on every decoded frame.
         if rect.width > 0 && rect.height > 0 {
-            let fitted = Self::fitted_rect(rect, Self::source_rect(scene, video), terminal);
+            let source = Self::zoomed_source(
+                Self::source_rect(scene, video),
+                rect,
+                terminal,
+                Self::image_zoom(scene, id),
+            );
+            let fitted = Self::fitted_rect(rect, source, terminal);
             let left = u32::from(fitted.x) * v.width / u32::from(v.columns);
             let top = u32::from(fitted.y) * v.height / u32::from(v.rows);
             let right = (u32::from(fitted.x + fitted.width) * v.width / u32::from(v.columns))
@@ -339,6 +387,7 @@ impl VideoPresenter {
         else {
             return self.clear(out);
         };
+        let zoom = Self::image_zoom(scene, id);
         let pixels = pixels.clone();
         let background = image_background(scene, id);
         let fresh = self
@@ -350,14 +399,14 @@ impl VideoPresenter {
                 .as_ref()
                 .is_some_and(|(old, color, _)| *old == rect && *color == background);
         if same_background
-            && self
-                .signature
-                .as_ref()
-                .is_some_and(|(old_rect, old_viewport, old_pixels)| {
+            && self.signature.as_ref().is_some_and(
+                |(old_rect, old_viewport, old_zoom, old_pixels)| {
                     *old_rect == rect
                         && *old_viewport == viewport
+                        && *old_zoom == zoom
                         && Arc::ptr_eq(old_pixels, &pixels)
-                })
+                },
+            )
         {
             return Ok(());
         }
@@ -401,7 +450,7 @@ impl VideoPresenter {
             )?;
             self.background = Some((rect, background, id));
         }
-        let source = Self::source_rect(scene, &pixels);
+        let source = Self::zoomed_source(Self::source_rect(scene, &pixels), rect, viewport, zoom);
         let fitted = Self::fitted_rect(rect, source, viewport);
         let crop = format!(
             "x={},y={},w={},h={}",
@@ -441,7 +490,7 @@ impl VideoPresenter {
         }
         out.write_all(b"\x1b[?2026l")?;
         out.flush()?;
-        self.signature = Some((rect, viewport, pixels.clone()));
+        self.signature = Some((rect, viewport, zoom, pixels.clone()));
         self.presented_at = Some(std::time::Instant::now());
         tracing::trace!(
             present_us = start.elapsed().as_micros(),
@@ -480,6 +529,54 @@ mod tests {
     use super::*;
     // Presenters use a process-owned Kitty transfer directory.
     static PRESENTER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    #[test]
+    fn live_zoom_crops_the_source_about_its_center_and_preserves_unzoomed_frames() {
+        let v = Viewport {
+            columns: 160,
+            rows: 40,
+            width: 1600,
+            height: 800,
+            generation: 1,
+        };
+        let source = SourceRect {
+            x: 2,
+            y: 4,
+            width: 1600,
+            height: 800,
+        };
+        let wide = Rect {
+            x: 0,
+            y: 10,
+            width: 160,
+            height: 20,
+        };
+        assert_eq!(VideoPresenter::zoomed_source(source, wide, v, 100), source);
+        let crop = VideoPresenter::zoomed_source(source, wide, v, 200);
+        assert_eq!(
+            crop,
+            SourceRect {
+                y: 204,
+                height: 400,
+                ..source
+            }
+        );
+        assert_eq!(VideoPresenter::fitted_rect(wide, crop, v), wide);
+        let tall = Rect {
+            x: 0,
+            y: 0,
+            width: 80,
+            height: 40,
+        };
+        assert_eq!(
+            VideoPresenter::zoomed_source(source, tall, v, 200),
+            SourceRect {
+                x: 402,
+                width: 800,
+                ..source
+            }
+        );
+    }
+
     #[test]
     fn cell_movie_layers_leave_terminal_controls_on_top_and_switch_back() {
         let _guard = PRESENTER_TEST_LOCK.lock().unwrap();
