@@ -40,6 +40,7 @@ Use logical pixels at 1×. Scale the whole layout once. Snap shared edges togeth
 | Divider | 1 × 14 px centered in the group | One space or a single vertical rule |
 | Temperature | 38 × 18 px, 5 px radius, 11 px ink over 12.5% tint | Compact value with degree unit |
 | Toolbar | 32 px control, 6 px radius, 10–14 px horizontal inset, 6–8 px gap | One row, a space on each side when available |
+| Application footer | 40 px including the top rule and any bottom inset. Center controls vertically. Use `Node::footer()` in CORE layouts. | One row |
 | List | 13 px text, 24–32 px rows, 12–16 px outer inset | One row per item with a visible cursor |
 | Focus | Accent edge or marker plus label or shape | Marker or reverse video plus text |
 
