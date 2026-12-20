@@ -135,6 +135,9 @@ pub struct Capabilities {
     /// Decode and play animation assets locally without new controller scenes.
     #[serde(default)]
     pub animated_images: bool,
+    /// Can retain a native row atlas and reconcile speculative navigation.
+    #[serde(default)]
+    pub list_page_v1: bool,
 }
 
 impl Capabilities {
@@ -252,6 +255,7 @@ impl Capabilities {
             surface_hover: true,
             pixel_layout: true,
             animated_images: true,
+            list_page_v1: false,
         }
     }
 }
@@ -376,6 +380,7 @@ mod tests {
             surface_hover: true,
             pixel_layout: true,
             animated_images: true,
+            list_page_v1: false,
         };
         let report = serde_json::to_value(capabilities).unwrap();
         assert_eq!(report["image_transport"], "kitty");

@@ -10,6 +10,10 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ### Added
 
+- Native viewers can negotiate `list_page_v1` for a bounded row atlas and
+  per-connection input reconciliation. Unchanged atlases are omitted on the
+  wire. Existing peers continue receiving complete ordinary scenes.
+
 - With `gpu-renderer`, `terminal_graphics::renderer::TextureRenderer` uses an
   application's wgpu 30 device and queue to render native scenes to sampleable
   premultiplied RGBA textures without CPU readback.

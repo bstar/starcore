@@ -197,6 +197,62 @@ impl Component {
     }
 }
 
+/// Bounded, presentation-only navigation for one focused uniform list.
+/// The atlas has two bands per row, normal followed by selected. A missing
+/// atlas reuses the preceding page on this connection, never across peers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListPage {
+    pub listing: u64,
+    /// Last navigation input processed before composing this scene.
+    pub through: u64,
+    pub first: u32,
+    pub count: u16,
+    pub total: u32,
+    pub top: u32,
+    pub cursor: u32,
+    pub bounds: crate::native_surface::PixelRect,
+    pub row_height: u16,
+    /// Signed cursor steps per wheel notch, or zero for viewport scrolling.
+    pub wheel_cursor: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atlas: Option<crate::native_surface::Surface>,
+}
+
+impl ListPage {
+    /// Check arithmetic and limits before allocating a texture or indexing rows.
+    pub fn valid(&self, viewport: Viewport) -> bool {
+        let b = self.bounds;
+        let height = u32::from(self.row_height);
+        let end = u64::from(self.first) + u64::from(self.count);
+        if height == 0
+            || b.width == 0
+            || b.height == 0
+            || u32::from(b.x) + u32::from(b.width) > viewport.width
+            || u32::from(b.y) + u32::from(b.height) > viewport.height
+            || !u32::from(b.height).is_multiple_of(height)
+            || !(1..=128).contains(&self.count)
+            || end > u64::from(self.total)
+            || self.first > self.top
+            || self.cursor < self.top
+            || self.cursor >= self.total
+        {
+            return false;
+        }
+        let bottom = u64::from(self.top) + u64::from(u32::from(b.height) / height);
+        let pixels = 2 * height * u32::from(self.count);
+        u64::from(self.cursor) < bottom
+            && bottom <= end
+            && pixels <= 8192
+            && pixels * u32::from(b.width) <= 8_388_608
+            && self.atlas.as_ref().is_none_or(|a| {
+                a.width == b.width
+                    && u32::from(a.height) == pixels
+                    && a.assets.is_empty()
+                    && a.validate().is_ok()
+            })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scene {
     pub revision: u64,
@@ -207,6 +263,9 @@ pub struct Scene {
     /// None keeps strict hit-target admission (including legacy controllers).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll_interaction: Option<u64>,
+    /// A negotiated presentation cache. Only the controller performs actions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_page: Option<Box<ListPage>>,
     pub viewport: Viewport,
     pub background: String,
     pub foreground: String,
@@ -310,6 +369,7 @@ impl Scene {
             revision,
             interaction: 0,
             scroll_interaction: None,
+            list_page: None,
             viewport,
             background,
             accent: foreground.clone(),
@@ -329,6 +389,7 @@ impl Scene {
             && self.indicator == other.indicator
             && self.interaction == other.interaction
             && self.scroll_interaction == other.scroll_interaction
+            && self.list_page == other.list_page
             && self.viewport == other.viewport
             && self.background == other.background
             && self.foreground == other.foreground
@@ -845,6 +906,7 @@ mod tests {
             revision: 5,
             interaction: 1,
             scroll_interaction: None,
+            list_page: None,
             viewport: Viewport::default(),
             background: String::new(),
             foreground: String::new(),
@@ -888,6 +950,7 @@ mod tests {
             revision: 10,
             interaction: 4,
             scroll_interaction: None,
+            list_page: None,
             viewport: Viewport::default(),
             background: String::new(),
             foreground: String::new(),

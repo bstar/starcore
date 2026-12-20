@@ -17,6 +17,7 @@ fn main() -> anyhow::Result<()> {
         revision: 1,
         interaction: 1,
         scroll_interaction: None,
+        list_page: None,
         viewport,
         background: "#1e1e2e".into(),
         foreground: "#cdd6f4".into(),

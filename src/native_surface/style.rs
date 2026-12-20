@@ -313,6 +313,7 @@ impl Style {
             revision: 0,
             interaction: 1,
             scroll_interaction: Some(1),
+            list_page: None,
             viewport,
             background: hex(self.palette.bg),
             foreground: self.colors.ink.clone(),

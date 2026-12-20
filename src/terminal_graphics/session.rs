@@ -166,6 +166,18 @@ impl PresentationBudget {
     }
 }
 
+fn encode_page(scene: &mut Scene, previous: &mut Option<crate::native_surface::Surface>) {
+    let Some(page) = &mut scene.list_page else {
+        *previous = None;
+        return;
+    };
+    if page.atlas == *previous {
+        page.atlas = None;
+    } else {
+        previous.clone_from(&page.atlas);
+    }
+}
+
 struct Peer {
     socket: UnixStream,
     messages: Receiver<Option<ClientMessage>>,
@@ -174,6 +186,8 @@ struct Peer {
     frames: Sender<ServerMessage>,
     old_frame: Receiver<ServerMessage>,
     client: Option<String>,
+    list_pages: bool,
+    navigation: u64,
     assets: std::sync::Mutex<HashSet<String>>,
     presentation: PresentationBudget,
     presentation_switch: bool,
@@ -224,14 +238,20 @@ impl Peer {
         let (frames, frame_rx) = bounded(1);
         let (media, media_rx) = bounded(8);
         let old_frame = frame_rx.clone();
+        let mut previous = None;
         std::thread::Builder::new()
             .name("star-session-output".into())
             .spawn(move || loop {
-                let message = crossbeam_channel::select_biased! {
+                let mut message = crossbeam_channel::select_biased! {
                     recv(rx)->m=>match m {Ok(m)=>m,Err(_)=>return},
                     recv(frame_rx)->m=>match m {Ok(m)=>m,Err(_)=>return},
                     recv(media_rx)->m=>match m {Ok(m)=>m,Err(_)=>return},
                 };
+                // Deduplicate only here, after the replaceable frame queue.
+                // A superseded scene cannot seed the receiving peer's cache.
+                if let ServerMessage::Scene { scene } = &mut message {
+                    encode_page(scene, &mut previous);
+                }
                 if write_message(&message, &mut writer).is_err() {
                     let _ = writer.shutdown(std::net::Shutdown::Both);
                     return;
@@ -248,6 +268,8 @@ impl Peer {
             old_frame,
             client: None,
             assets: std::sync::Mutex::new(HashSet::new()),
+            list_pages: false,
+            navigation: 0,
             presentation: PresentationBudget::default(),
             presentation_switch: false,
             open_urls_v1: false,
@@ -600,6 +622,8 @@ fn serve_with_policy(
                     }
                     clients.entry(client.clone()).or_default();
                     p.client = Some(client);
+                    p.list_pages = capabilities.is_some_and(|c| c.list_page_v1);
+                    p.navigation = 0;
                     viewport = v;
                     live = super::live_canvas::Transport::new()?;
                     local_frames = false;
@@ -639,6 +663,15 @@ fn serve_with_policy(
                         peer = None;
                         break;
                     };
+                    if p.list_pages
+                        && (matches!(&input, Input::Key { code, modifiers: 0 } if matches!(code.as_str(), "up" | "down"))
+                            || matches!(&input, Input::Pointer { action, modifiers: 0, .. } if matches!(action.as_str(), "scroll_up" | "scroll_down")))
+                    {
+                        // Even a rejected wheel or a key at the end of the list
+                        // must retire the viewer's prediction on the next scene.
+                        p.navigation = p.navigation.max(id);
+                        input_dirty = true;
+                    }
                     let admission = clients.get_mut(client).expect("registered client");
                     let stale_release = matches!(&input,Input::Pointer{action,..} if action=="up")
                         && admission.cancel_release(revision, generation, &scene);
@@ -797,6 +830,13 @@ fn serve_with_policy(
                 || (controller.scene_dirty() && painted.elapsed() >= controller.frame_interval()))
         {
             let mut next = controller.scene(viewport);
+            if let Some(p) = peer.as_ref().filter(|p| p.list_pages) {
+                if let Some(page) = &mut next.list_page {
+                    page.through = p.navigation;
+                }
+            } else {
+                next.list_page = None;
+            }
             input_dirty = false;
             painted = Instant::now();
             if !next.same_content(&scene) {
@@ -962,6 +1002,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn list_pages_only_reuse_delivered_atlases_within_a_connection() {
+        use crate::native_surface::{PixelRect, Surface};
+        let mut scene = Scene::from_buffer(
+            &crate::ratatui::buffer::Buffer::empty(crate::ratatui::layout::Rect::new(
+                0, 0, 100, 40,
+            )),
+            Viewport::default(),
+            1,
+        );
+        let mut page = ListPage {
+            listing: 1,
+            through: 0,
+            first: 0,
+            count: 6,
+            total: 100,
+            top: 0,
+            cursor: 0,
+            bounds: PixelRect::new(20, 50, 240, 80),
+            row_height: 20,
+            wheel_cursor: 0,
+            atlas: Some(Surface::new(240, 240, "#000000".into())),
+        };
+        assert!(page.valid(scene.viewport));
+        page.top = u32::MAX;
+        assert!(!page.valid(scene.viewport));
+        page.top = 0;
+        page.row_height = 0;
+        assert!(!page.valid(scene.viewport));
+        page.row_height = 20;
+        scene.list_page = Some(Box::new(page));
+        let mut previous = None;
+        let mut wire = scene.clone();
+        encode_page(&mut wire, &mut previous);
+        assert!(wire.list_page.unwrap().atlas.is_some());
+        let mut wire = scene.clone();
+        wire.list_page.as_mut().unwrap().through = 65;
+        assert!(!wire.same_content(&scene));
+        encode_page(&mut wire, &mut previous);
+        assert!(wire.list_page.unwrap().atlas.is_none());
+        let mut plain = scene.clone();
+        plain.list_page = None;
+        encode_page(&mut plain, &mut previous);
+        assert!(previous.is_none());
+        encode_page(&mut scene, &mut previous);
+        assert!(scene.list_page.unwrap().atlas.is_some());
+    }
+
+    #[test]
     fn input_bursts_wait_for_reliable_reply_capacity_without_losing_order() {
         // Keep output deliberately stalled, as with a busy graphical frontend.
         // A live writer would make this regression depend on thread scheduling.
@@ -979,6 +1067,8 @@ mod tests {
             old_frame,
             client: Some("paused-movie".into()),
             assets: std::sync::Mutex::new(HashSet::new()),
+            list_pages: false,
+            navigation: 0,
             presentation: PresentationBudget::default(),
             presentation_switch: false,
             open_urls_v1: false,

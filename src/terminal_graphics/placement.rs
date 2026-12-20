@@ -251,6 +251,7 @@ impl Placement {
             revision: scene.revision,
             interaction: scene.interaction,
             scroll_interaction: None,
+            list_page: None,
             background: if transparent {
                 "transparent".into()
             } else {
