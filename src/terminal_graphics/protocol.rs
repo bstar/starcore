@@ -226,7 +226,8 @@ pub struct Scene {
     pub pointer_regions: Vec<Rect>,
     /// Where the local renderer indicator (GPU/CPU) goes, in physical pixels:
     /// right-aligned and vertically centred in this rectangle. None puts it
-    /// in the frame's lower right corner.
+    /// in the frame's lower right corner. A 36–51 px wide slot at least
+    /// 18 px high uses inline text on the application's background.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub indicator: Option<crate::native_surface::PixelRect>,
 }

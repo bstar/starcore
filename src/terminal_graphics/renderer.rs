@@ -1770,6 +1770,18 @@ mod backend_tests {
             }
         }
         assert_eq!(labeled.get_pixel(80, 18).0, [143, 168, 199, 255]);
+        let inline = Scene {
+            indicator: Some(crate::native_surface::PixelRect::new(0, 0, 36, 24)),
+            ..scene.clone()
+        };
+        let text = painter.render_with_canvases(&inline, &[]).unwrap();
+        assert_ne!(text, reference);
+        for (x, y, pixel) in text.enumerate_pixels() {
+            if pixel != reference.get_pixel(x, y) {
+                assert!(x < 36 && (3..21).contains(&y));
+                assert_ne!(pixel.0, [32, 36, 43, 255]);
+            }
+        }
         // A view too small for it falls back to the corner.
         let small = Scene {
             indicator: Some(crate::native_surface::PixelRect::new(0, 0, 40, 10)),

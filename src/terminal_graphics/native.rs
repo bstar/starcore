@@ -1593,35 +1593,51 @@ impl Painter {
         }
         // The indicator belongs to the completed terminal frame. Drawing it in
         // render_grid duplicates it in every modal/pane and live-canvas layer.
-        let mut canvas = Pixmap::new(44, 18).context("Allocate renderer indicator")?;
+        let slot = within.filter(|r| {
+            r.width >= 36
+                && r.height >= 18
+                && u32::from(r.x) + u32::from(r.width) <= frame.width()
+                && u32::from(r.y) + u32::from(r.height) <= frame.height()
+        });
+        // A narrow footer slot fits just the label. Composite its glyphs
+        // directly over the application's face, without a floating badge.
+        let inline = slot.is_some_and(|r| r.width < 52);
+        let width = if inline { 36 } else { 44 };
+        let mut canvas = Pixmap::new(width, 18).context("Allocate renderer indicator")?;
         #[cfg(feature = "gpu-renderer")]
         let accelerated = self.gpu.is_some();
         #[cfg(not(feature = "gpu-renderer"))]
         let accelerated = false;
-        let x = 0.;
-        let y = 0.;
-        rounded(&mut canvas, [x, y, 42., 16.], 3., "#20242b", false);
-        fill(
-            &mut canvas,
-            [x + 4., y + 6., 4., 4.],
-            if accelerated { "#7bd88f" } else { "#8fa8c7" },
-        );
+        let (rect, color) = if inline {
+            (
+                [0., 0., 36., 18.],
+                if accelerated { "#cbb0ff" } else { "#92dfae" },
+            )
+        } else {
+            rounded(&mut canvas, [0., 0., 42., 16.], 3., "#20242b", false);
+            fill(
+                &mut canvas,
+                [4., 6., 4., 4.],
+                if accelerated { "#7bd88f" } else { "#8fa8c7" },
+            );
+            ([11., 0., 29., 16.], "#d8dee9")
+        };
         let factor = std::mem::replace(&mut self.font_factor, 1.);
         let grid = self.terminal_grid.take();
         let ui = std::mem::replace(&mut self.ui_font, true);
         self.text(
             &mut canvas,
             if accelerated { "GPU" } else { "CPU" },
-            [x + 11., y, 29., 16.],
+            rect,
             TextStyle {
                 face: Default::default(),
                 design: 0.,
-                size: 10.,
-                color: "#d8dee9",
+                size: if inline { 13. } else { 10. },
+                color,
                 bold: false,
-                mono: true,
+                mono: !inline,
                 ellipsis: false,
-                centered: false,
+                centered: inline,
                 right: false,
             },
         );
@@ -1638,22 +1654,14 @@ impl Painter {
                 }
             }
         }
-        let badge = RgbaImage::from_raw(44, 18, pixels).context("Renderer indicator pixels")?;
-        // Inside the application's chosen view when it fits, 8 px from its
-        // right edge; otherwise the frame's corner.
-        let (x, y) = within
-            .filter(|r| {
-                r.width >= 52
-                    && r.height >= 18
-                    && u32::from(r.x) + u32::from(r.width) <= frame.width()
-                    && u32::from(r.y) + u32::from(r.height) <= frame.height()
-            })
-            .map_or((frame.width() - 44, frame.height() - 18), |r| {
-                (
-                    u32::from(r.x + r.width) - 52,
-                    u32::from(r.y) + (u32::from(r.height) - 16) / 2,
-                )
-            });
+        let badge = RgbaImage::from_raw(width, 18, pixels).context("Renderer indicator pixels")?;
+        let (x, y) = slot.map_or((frame.width() - 44, frame.height() - 18), |r| {
+            let (w, h) = if inline { (36, 18) } else { (52, 16) };
+            (
+                u32::from(r.x) + u32::from(r.width - w),
+                u32::from(r.y) + u32::from(r.height - h) / 2,
+            )
+        });
         crate::image::imageops::overlay(frame, &badge, i64::from(x), i64::from(y));
         Ok(())
     }
