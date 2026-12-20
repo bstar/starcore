@@ -1,7 +1,7 @@
 //! Live layers below ordinary scene artwork. No media decoder is involved.
 use super::{
     live_canvas::{self, Descriptor},
-    protocol::{Component, Scene, Viewport},
+    protocol::{CanvasDrag, Component, Scene, Viewport},
 };
 use crate::image::RgbaImage;
 use anyhow::{ensure, Result};
@@ -27,7 +27,24 @@ struct Layer {
     inline_interval: std::time::Duration,
 }
 
+pub(crate) fn drag_directory() -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    if std::env::var("STAR_CANVAS_DRAG").as_deref() != Ok("1") {
+        return None;
+    }
+    let path = std::path::PathBuf::from(std::env::var_os("STARPORT_PREVIEW_DIR")?);
+    let meta = path.symlink_metadata().ok()?;
+    (path.is_absolute()
+        && meta.is_dir()
+        && meta.mode() & 0o077 == 0
+        && meta.uid() == rustix::process::geteuid().as_raw())
+    .then_some(path)
+}
+
 pub(crate) struct Frontend {
+    pub drag_dir: Option<std::path::PathBuf>,
+    drag: Option<CanvasDrag>,
+    versions: [u64; 3],
     layers: HashMap<String, Layer>,
     root: TempDir,
     terminal_files: bool,
@@ -39,6 +56,9 @@ pub(crate) struct Frontend {
 impl Frontend {
     pub fn new() -> Result<Self> {
         Ok(Self {
+            drag_dir: None,
+            drag: None,
+            versions: [0; 3],
             layers: HashMap::new(),
             root: tempfile::Builder::new()
                 .prefix("starcore-canvas-")
@@ -231,7 +251,61 @@ impl Frontend {
         }
         Ok(())
     }
+    pub fn set_drag(&mut self, drag: Option<CanvasDrag>) -> Result<()> {
+        ensure!(drag.is_none_or(|d| d.valid()), "Invalid canvas drag");
+        self.drag = drag;
+        if let Some(root) = &self.drag_dir {
+            let _ = std::fs::remove_file(root.join("drag.json"));
+        }
+        Ok(())
+    }
+
+    // The viewer supplies the private directory. Remote messages can select
+    // neither paths nor filenames. Publish the manifest last and tag each
+    // file so a reader racing a new frame cannot mix two revisions.
+    fn publish_drag(&mut self) -> Result<()> {
+        let (Some(root), Some(drag)) = (&self.drag_dir, self.drag) else {
+            return Ok(());
+        };
+        let mut changed = false;
+        for (index, name) in CanvasDrag::STREAMS.into_iter().enumerate() {
+            let Some(layer) = self
+                .layers
+                .get(name)
+                .filter(|l| l.generation == drag.generation)
+            else {
+                return Ok(());
+            };
+            let [w, h] = if index == 1 { drag.window } else { drag.size };
+            ensure!(
+                layer.pixels.dimensions() == (w, h),
+                "Incorrect drag layer dimensions"
+            );
+            changed |= layer.dirty;
+        }
+        if !changed {
+            return Ok(());
+        }
+        for (index, name) in CanvasDrag::STREAMS.into_iter().enumerate() {
+            let layer = self.layers.get_mut(name).unwrap();
+            if !layer.dirty {
+                continue;
+            }
+            let mut file = NamedTempFile::new_in(root)?;
+            self.versions[index] += 1;
+            file.write_all(&self.versions[index].to_le_bytes())?;
+            file.write_all(layer.pixels.as_raw())?;
+            file.persist(root.join(format!("drag-{index}.rgba")))?;
+            layer.dirty = false;
+        }
+        let mut meta = NamedTempFile::new_in(root)?;
+        serde_json::to_writer(&mut meta, &(drag, self.versions))?;
+        meta.persist(root.join("drag.json"))?;
+        Ok(())
+    }
+
     pub fn clear(&mut self, out: &mut impl Write) -> Result<()> {
+        self.set_drag(None)?;
         for (_, mut l) in self.layers.drain() {
             if let Some(i) = l.image.take() {
                 write!(out, "\x1b_Ga=d,d=I,i={i},q=2;\x1b\\")?;
@@ -267,6 +341,7 @@ impl Frontend {
             // rather than an invalid canvas in the new viewport.
             return self.hide(out);
         }
+        self.publish_drag()?;
         let visible: Vec<_> = scene
             .components
             .iter()
@@ -279,6 +354,9 @@ impl Frontend {
             })
             .collect();
         for (id, layer) in &mut self.layers {
+            if self.drag_dir.is_some() && CanvasDrag::STREAMS.contains(&id.as_str()) {
+                continue;
+            }
             if !visible.iter().any(|(key, _)| *key == id) {
                 if let Some(i) = layer.image.take() {
                     write!(out, "\x1b_Ga=d,d=I,i={i},q=2;\x1b\\")?;
@@ -720,5 +798,57 @@ mod tests {
         assert!(frontend.receive(&descriptor, false).is_err());
         drop(transport);
         assert!(!frontend.receive(&descriptor, true).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod drag_tests {
+    use super::*;
+
+    #[test]
+    fn wait_for_matching_layers_and_only_refresh_changed_textures() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut f = Frontend::new().unwrap();
+        f.drag_dir = Some(dir.path().into());
+        let descriptor = CanvasDrag {
+            generation: 8,
+            size: [4, 3],
+            window: [2, 2],
+            origin: [2, 1],
+            vertical: [0, 2],
+        };
+        let manifest = dir.path().join("drag.json");
+        f.set_drag(Some(descriptor)).unwrap();
+        for (i, id) in CanvasDrag::STREAMS.iter().enumerate() {
+            let [w, h] = if i == 1 {
+                descriptor.window
+            } else {
+                descriptor.size
+            };
+            f.receive_pixels(
+                id.to_string(),
+                if i == 1 { 7 } else { 8 },
+                Arc::new(RgbaImage::new(w, h)),
+            )
+            .unwrap();
+        }
+        f.publish_drag().unwrap();
+        assert!(!manifest.exists());
+        for n in 1..=2 {
+            f.receive_pixels("drag.window".into(), 8, Arc::new(RgbaImage::new(2, 2)))
+                .unwrap();
+            f.publish_drag().unwrap();
+            let packet: (CanvasDrag, [u64; 3]) =
+                serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+            assert_eq!(packet, (descriptor, [1, n, 1]));
+        }
+        f.set_drag(None).unwrap();
+        assert!(!manifest.exists());
+        assert!(f
+            .set_drag(Some(CanvasDrag {
+                window: [5, 1],
+                ..descriptor
+            }))
+            .is_err());
     }
 }

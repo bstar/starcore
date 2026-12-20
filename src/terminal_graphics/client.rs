@@ -968,6 +968,9 @@ fn run_impl_with(
         std::env::var("TERM_PROGRAM").ok().as_deref(),
         std::env::var_os("TMUX").is_some() || std::env::var_os("STY").is_some(),
     );
+    let drag_dir = super::canvas_frontend::drag_directory();
+    capabilities.canvas_drag_v1 =
+        capabilities.pixel_mouse && !environment.ssh && drag_dir.is_some();
     tracing::info!(?capabilities, "Terminal presentation capabilities");
     let cell = graphics.cell_size().unwrap_or((10, 20));
     font.cell = Some(cell);
@@ -1068,6 +1071,9 @@ fn run_impl_with(
     let mut native_terminals = super::terminal_cells::Frontend::default();
     let mut canvases =
         super::canvas_frontend::Frontend::new()?.with_terminal_files(!environment.ssh);
+    if capabilities.canvas_drag_v1 {
+        canvases.drag_dir = drag_dir;
+    }
     let mut embedded = super::embedded_input::Router::default();
     let mut capture_keyboard = false;
     let mut pending_canvas_focus: Option<String> = None;
@@ -1115,6 +1121,13 @@ fn run_impl_with(
                         "Native terminal cells were not negotiated"
                     );
                     native_terminals.receive(frame)?;
+                }
+                ServerMessage::CanvasDrag { drag } => {
+                    anyhow::ensure!(
+                        capabilities.canvas_drag_v1,
+                        "Canvas drag was not negotiated"
+                    );
+                    canvases.set_drag(drag)?;
                 }
                 ServerMessage::CanvasPixels { frame } => {
                     anyhow::ensure!(

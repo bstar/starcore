@@ -431,11 +431,44 @@ pub enum ClientMessage {
     },
     Ping,
 }
+/// The window origin is the upper left corner at button-down, before any
+/// movement. Pixels travel on the three ordinary, generation-matched leases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanvasDrag {
+    pub generation: u64,
+    pub size: [u32; 2],
+    pub window: [u32; 2],
+    pub origin: [i32; 2],
+    pub vertical: [i32; 2],
+}
+
+impl CanvasDrag {
+    pub const STREAMS: [&'static str; 3] = ["drag.back", "drag.window", "drag.front"];
+
+    pub fn valid(&self) -> bool {
+        let [w, h] = self.size;
+        let [a, b] = self.window;
+        (1..=4096).contains(&w)
+            && (1..=4096).contains(&h)
+            && (1..=w).contains(&a)
+            && (1..=h).contains(&b)
+            && self.generation > 0
+            && self.origin.iter().all(|v| (-8192..=8192).contains(v))
+            && 0 <= self.vertical[0]
+            && self.vertical[0] <= self.vertical[1]
+            && self.vertical[1] <= h as i32
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 // Scenes already own their variable-sized payloads; keep the wire envelope inline.
 #[allow(clippy::large_enum_variant)]
 pub enum ServerMessage {
+    /// Only sent to frontends that advertised canvas_drag_v1.
+    CanvasDrag {
+        drag: Option<CanvasDrag>,
+    },
     /// Send only after the frontend advertises `open_urls_v1`.
     FrontendAction {
         message: super::frontend_actions::ToClient,

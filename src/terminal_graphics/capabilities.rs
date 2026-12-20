@@ -64,6 +64,9 @@ pub struct Capabilities {
     pub streamed_frames: bool,
     #[serde(default)]
     pub lossless_frames: bool,
+    /// Independent background, moving surface and foreground for a local GPU viewer.
+    #[serde(default)]
+    pub canvas_drag_v1: bool,
     #[serde(default)]
     pub native_terminal_cells: bool,
     #[serde(default)]
@@ -197,6 +200,7 @@ impl Capabilities {
             local_frames: false,
             streamed_frames: false,
             lossless_frames: true,
+            canvas_drag_v1: false,
             native_terminal_cells: true,
             native_font_millipoints: std::env::var("STAR_CORE_FONT_MILLIPOINTS")
                 .ok()
@@ -287,6 +291,7 @@ mod tests {
             .unwrap()
             .remove("canvas_video_pipelined");
         encoded.as_object_mut().unwrap().remove("lossless_frames");
+        encoded.as_object_mut().unwrap().remove("canvas_drag_v1");
         encoded
             .as_object_mut()
             .unwrap()
@@ -312,6 +317,7 @@ mod tests {
         assert!(!old.canvas_video);
         assert!(!old.canvas_video_pipelined);
         assert!(!old.lossless_frames);
+        assert!(!old.canvas_drag_v1);
         assert!(!old.native_terminal_cells);
         assert_eq!(old.native_font_millipoints, None);
         assert!(!old.canvas_video_high_quality);
@@ -335,6 +341,7 @@ mod tests {
             local_frames: false,
             streamed_frames: false,
             lossless_frames: true,
+            canvas_drag_v1: false,
             native_terminal_cells: true,
             native_font_millipoints: std::env::var("STAR_CORE_FONT_MILLIPOINTS")
                 .ok()
