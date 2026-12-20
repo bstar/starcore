@@ -10,6 +10,9 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ### Added
 
+- With `gpu-renderer`, `terminal_graphics::renderer::TextureRenderer` uses an
+  application's wgpu 30 device and queue to render native scenes to sampleable
+  premultiplied RGBA textures without CPU readback.
 - `session::has_window` reports whether a session server has a window
   attached. The server holds an advisory lock on `<session>.window` while one
   is, so an application can open another window on its own session instead of

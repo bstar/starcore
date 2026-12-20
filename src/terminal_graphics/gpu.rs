@@ -102,6 +102,36 @@ fn path(p: &Path) -> BezPath {
     b
 }
 impl Canvas {
+    fn validate(&self) -> Result<()> {
+        if let Some(error) = &self.error {
+            anyhow::bail!("{error}");
+        }
+        ensure!(
+            (1..=8192).contains(&self.width)
+                && (1..=8192).contains(&self.height)
+                && u64::from(self.width) * u64::from(self.height) <= 32_000_000,
+            "GPU frame exceeds bounds"
+        );
+        Ok(())
+    }
+
+    pub fn append_layer(&mut self, layer: Self, x: u16, y: u16) -> Result<()> {
+        if let Some(error) = layer.error {
+            anyhow::bail!("{error}");
+        }
+        let transform = Affine::translate((f64::from(x), f64::from(y)));
+        self.scene.push_layer(
+            Fill::NonZero,
+            vello::peniko::Compose::SrcOver,
+            1.,
+            transform,
+            &Rect::new(0., 0., f64::from(layer.width), f64::from(layer.height)),
+        );
+        self.scene.append(&layer.scene, Some(transform));
+        self.scene.pop_layer();
+        Ok(())
+    }
+
     fn paint(&mut self, p: &Paint<'_>) -> Option<Color> {
         match p.shader {
             Shader::SolidColor(c) => Some(color(c)),
@@ -295,12 +325,72 @@ struct Target {
     height: u32,
     stride: u32,
 }
+impl Target {
+    fn new(device: &wgpu::Device, texture: wgpu::Texture) -> Self {
+        let (width, height) = (texture.width(), texture.height());
+        let stride = (width * 4).div_ceil(256) * 256;
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("STAR/CORE bounded readback"),
+            size: u64::from(stride) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        Self {
+            texture,
+            readback,
+            width,
+            height,
+            stride,
+        }
+    }
+
+    fn pixels(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Vec<u8>> {
+        let (width, height) = (self.width, self.height);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            self.texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.stride),
+                    rows_per_image: None,
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([encoder.finish()]);
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(Duration::from_secs(10)),
+            })
+            .context("Wait for GPU readback")?;
+        rx.recv_timeout(Duration::from_secs(10))
+            .context("GPU readback timeout")??;
+        let mapping = self.readback.slice(..).get_mapped_range()?;
+        let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+        for row in mapping.chunks_exact(self.stride as usize) {
+            pixels.extend_from_slice(&row[..width as usize * 4]);
+        }
+        drop(mapping);
+        self.readback.unmap();
+        Ok(pixels)
+    }
+}
 pub(super) struct Gpu {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    renderer: Renderer,
+    pub rasterizer: Rasterizer,
     target: Option<Target>,
-    images: Arc<Mutex<Images>>,
     pub name: String,
     pub backend: String,
 }
@@ -327,6 +417,47 @@ impl Gpu {
             ..Default::default()
         }))
         .context("Open GPU device")?;
+        let rasterizer = Rasterizer::new(device, queue)?;
+        tracing::info!(adapter=%info.name,backend=?info.backend,"Hardware scene rasterizer ready");
+        Ok(Self {
+            rasterizer,
+            target: None,
+            name: info.name,
+            backend: format!("{:?}", info.backend),
+        })
+    }
+    pub fn render(&mut self, canvas: Canvas) -> Result<Vec<u8>> {
+        canvas.validate()?;
+        let (width, height) = (canvas.width, canvas.height);
+        if self
+            .target
+            .as_ref()
+            .is_none_or(|t| t.width != width || t.height != height)
+        {
+            let texture = self.rasterizer.texture(
+                "STAR/CORE RGBA scene",
+                width,
+                height,
+                wgpu::TextureUsages::COPY_SRC,
+            );
+            self.target = Some(Target::new(&self.rasterizer.device, texture));
+        }
+        let target = self.target.as_ref().unwrap();
+        let view = target.texture.create_view(&Default::default());
+        self.rasterizer.render(canvas, &view)?;
+        target.pixels(&self.rasterizer.device, &self.rasterizer.queue)
+    }
+}
+
+pub(super) struct Rasterizer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    renderer: Renderer,
+    images: Arc<Mutex<Images>>,
+}
+
+impl Rasterizer {
+    fn new(device: wgpu::Device, queue: wgpu::Queue) -> Result<Self> {
         let renderer = Renderer::new(
             &device,
             RendererOptions {
@@ -337,17 +468,14 @@ impl Gpu {
             },
         )
         .context("Initialize Vello compute renderer")?;
-        tracing::info!(adapter=%info.name,backend=?info.backend,"Hardware scene rasterizer ready");
         Ok(Self {
             device,
             queue,
             renderer,
-            target: None,
             images: Arc::new(Mutex::new(Images::default())),
-            name: info.name,
-            backend: format!("{:?}", info.backend),
         })
     }
+
     pub fn canvas(&self, width: u32, height: u32) -> Canvas {
         // Vello 0.11's solid-only resolver returns an empty image atlas, which
         // replaces its persistent atlas with a 1x1 texture without invalidating
@@ -370,107 +498,284 @@ impl Gpu {
             error: None,
         }
     }
-    pub fn render(&mut self, canvas: Canvas) -> Result<Vec<u8>> {
-        if let Some(error) = canvas.error {
-            anyhow::bail!("{error}")
-        }
-        let (width, height) = (canvas.width, canvas.height);
-        ensure!(
-            (1..=8192).contains(&width)
-                && (1..=8192).contains(&height)
-                && u64::from(width) * u64::from(height) <= 32_000_000,
-            "GPU frame exceeds bounds"
-        );
-        if self
-            .target
-            .as_ref()
-            .is_none_or(|t| t.width != width || t.height != height)
-        {
-            let stride = (width * 4).div_ceil(256) * 256;
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("STAR/CORE RGBA scene"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
-            let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("STAR/CORE bounded readback"),
-                size: u64::from(stride) * u64::from(height),
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
-            self.target = Some(Target {
-                texture,
-                readback,
+
+    fn texture(
+        &self,
+        label: &str,
+        width: u32,
+        height: u32,
+        usage: wgpu::TextureUsages,
+    ) -> wgpu::Texture {
+        self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
                 width,
                 height,
-                stride,
-            });
-        }
-        let target = self.target.as_ref().unwrap();
-        let view = target.texture.create_view(&Default::default());
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | usage,
+            view_formats: &[],
+        })
+    }
+
+    fn render(&mut self, canvas: Canvas, view: &wgpu::TextureView) -> Result<()> {
         self.renderer
             .render_to_texture(
                 &self.device,
                 &self.queue,
                 &canvas.scene,
-                &view,
+                view,
                 &RenderParams {
                     base_color: Color::TRANSPARENT,
-                    width,
-                    height,
+                    width: canvas.width,
+                    height: canvas.height,
                     antialiasing_method: AaConfig::Area,
                 },
             )
-            .context("GPU scene rasterization")?;
-        let mut encoder = self.device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_buffer(
-            target.texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &target.readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(target.stride),
-                    rows_per_image: None,
-                },
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
-        self.queue.submit([encoder.finish()]);
-        let (tx, rx) = mpsc::sync_channel(1);
-        target
-            .readback
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-        self.device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(Duration::from_secs(10)),
-            })
-            .context("Wait for GPU readback")?;
-        rx.recv_timeout(Duration::from_secs(10))
-            .context("GPU readback timeout")??;
-        let mapping = target.readback.slice(..).get_mapped_range()?;
-        let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
-        for row in mapping.chunks_exact(target.stride as usize) {
-            pixels.extend_from_slice(&row[..width as usize * 4]);
+            .context("GPU scene rasterization")
+    }
+}
+
+/// Renders native scenes to textures on an application's own GPU device.
+pub struct TextureRenderer {
+    painter: super::native::Painter,
+    rasterizer: Rasterizer,
+    premultiply: wgpu::ComputePipeline,
+    scratch: Option<wgpu::Texture>,
+}
+
+impl TextureRenderer {
+    /// The device and queue must be a matched pair from wgpu 30. Use a
+    /// compute-capable adapter. Standard `wgpu::Limits::default()` suffice
+    /// with no optional device features.
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Result<Self> {
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("STAR/CORE premultiply scene"),
+            source: wgpu::ShaderSource::Wgsl(
+                r#"
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var output: texture_storage_2d<rgba8unorm, write>;
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+    if any(id.xy >= textureDimensions(output)) {
+        return;
+    }
+    let pixel = textureLoad(source, vec2i(id.xy), 0);
+    textureStore(output, vec2i(id.xy), vec4f(pixel.rgb * pixel.a, pixel.a));
+}
+"#
+                .into(),
+            ),
+        });
+        let premultiply = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("STAR/CORE premultiply scene"),
+            layout: None,
+            module: &shader,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let rasterizer = Rasterizer::new(device, queue);
+        if let Some(error) = pollster::block_on(validation.pop()) {
+            return Err(error).context("Initialize STAR/CORE scene texture pipelines");
         }
-        drop(mapping);
-        target.readback.unmap();
-        Ok(pixels)
+        Ok(Self {
+            painter: super::native::Painter::with_font(super::font::Font::default().configured()),
+            rasterizer: rasterizer?,
+            premultiply,
+            scratch: None,
+        })
+    }
+
+    /// Submits rendering and returns a new sampleable `Rgba8Unorm` texture
+    /// with premultiplied alpha. Subsequent submissions on the same queue can
+    /// sample it directly. Later renders leave earlier textures intact.
+    pub fn render(&mut self, scene: &super::protocol::Scene) -> Result<wgpu::Texture> {
+        let viewport = scene.viewport.validate()?;
+        let max_dimension = self.rasterizer.device.limits().max_texture_dimension_2d;
+        ensure!(
+            viewport.width <= max_dimension && viewport.height <= max_dimension,
+            "Scene viewport exceeds the GPU device texture limit"
+        );
+        let canvas = self.painter.texture_canvas(scene, &self.rasterizer)?;
+        canvas.validate()?;
+        let validation = self
+            .rasterizer
+            .device
+            .push_error_scope(wgpu::ErrorFilter::Validation);
+        let result = self.render_canvas(canvas);
+        if let Some(error) = pollster::block_on(validation.pop()) {
+            // A failed GPU command can leave the Vello atlas or scratch texture invalid.
+            self.scratch = None;
+            self.rasterizer = Rasterizer::new(
+                self.rasterizer.device.clone(),
+                self.rasterizer.queue.clone(),
+            )?;
+            return Err(error).context("Render STAR/CORE scene texture");
+        }
+        result
+    }
+
+    fn render_canvas(&mut self, canvas: Canvas) -> Result<wgpu::Texture> {
+        let (width, height) = (canvas.width, canvas.height);
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+        if self
+            .scratch
+            .as_ref()
+            .is_none_or(|texture| texture.width() != width || texture.height() != height)
+        {
+            self.scratch =
+                Some(
+                    self.rasterizer
+                        .texture("STAR/CORE Vello target", width, height, usage),
+                );
+        }
+        let source = self
+            .scratch
+            .as_ref()
+            .unwrap()
+            .create_view(&Default::default());
+        // Vello 0.11 writes straight alpha. Premultiply on the GPU for consumers
+        // using premultiplied source-over blending.
+        self.rasterizer.render(canvas, &source)?;
+        let output = self.rasterizer.texture(
+            "STAR/CORE scene texture",
+            width,
+            height,
+            usage | wgpu::TextureUsages::COPY_SRC,
+        );
+        let view = output.create_view(&Default::default());
+        let bind_group = self
+            .rasterizer
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("STAR/CORE scene textures"),
+                layout: &self.premultiply.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&source),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                ],
+            });
+        let mut encoder = self
+            .rasterizer
+            .device
+            .create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.premultiply);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+        }
+        self.rasterizer.queue.submit([encoder.finish()]);
+        Ok(output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        image::{Rgba, RgbaImage},
+        native_surface::PixelRect,
+        ratatui::{buffer::Buffer, layout},
+        terminal_graphics::{
+            assets::encode_png,
+            placement::Placement,
+            protocol::{Component, ImageScale, Rect, Scene, Viewport},
+        },
+    };
+
+    #[test]
+    #[ignore = "requires a compute-capable wgpu adapter"]
+    fn texture_frames_keep_pixels_and_premultiply_placed_images() -> Result<()> {
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default()))?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::default(),
+                ..Default::default()
+            }))?;
+        let mut renderer = crate::terminal_graphics::renderer::TextureRenderer::new(
+            device.clone(),
+            queue.clone(),
+        )?;
+        let viewport = Viewport {
+            columns: 2,
+            rows: 1,
+            width: 39,
+            height: 21,
+            generation: 1,
+        };
+        let mut scene =
+            Scene::from_buffer(&Buffer::empty(layout::Rect::new(0, 0, 2, 1)), viewport, 1);
+        scene.spans.clear();
+        scene.background = "transparent".into();
+        let cell = Rect {
+            x: 1,
+            y: 0,
+            width: 1,
+            height: 1,
+        };
+        scene.components.push(Component::Image {
+            rect: cell,
+            id: "preview".into(),
+            png: Some(encode_png(&RgbaImage::from_pixel(
+                1,
+                1,
+                Rgba([240, 160, 80, 128]),
+            ))?),
+            scale: ImageScale::Smooth,
+            zoom: 100,
+        });
+        scene
+            .placements
+            .push(Placement::new(cell, PixelRect::new(7, 2, 19, 17)));
+        let first = renderer.render(&scene)?;
+        assert_eq!(first.format(), wgpu::TextureFormat::Rgba8Unorm);
+        assert!(first.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING));
+
+        scene.background = "#224466".into();
+        scene.components.clear();
+        scene.placements.clear();
+        let second = renderer.render(&scene)?;
+        scene.viewport.height = 0;
+        assert!(renderer.render(&scene).is_err());
+        scene.viewport.height = 7;
+        let resized = renderer.render(&scene)?;
+        assert_eq!((resized.width(), resized.height()), (39, 7));
+
+        // Readback happens only here, after subsequent frames were submitted.
+        let pixels = |texture| -> Result<RgbaImage> {
+            let target = Target::new(&device, texture);
+            let bytes = target.pixels(&device, &queue)?;
+            RgbaImage::from_raw(target.width, target.height, bytes).context("Texture pixels")
+        };
+        let first = pixels(first)?;
+        assert_eq!(first.dimensions(), (39, 21));
+        assert_eq!(first.get_pixel(0, 0).0, [0; 4]);
+        assert_eq!(first.get_pixel(34, 10).0, [0; 4]);
+        for (actual, expected) in first
+            .get_pixel(16, 10)
+            .0
+            .into_iter()
+            .zip([120, 80, 40, 128])
+        {
+            assert!(actual.abs_diff(expected) <= 1, "{actual} vs {expected}");
+        }
+        assert_eq!(pixels(second)?.get_pixel(38, 20).0, [34, 68, 102, 255]);
+        Ok(())
     }
 }

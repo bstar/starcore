@@ -1673,15 +1673,39 @@ impl Painter {
     }
 
     fn render_layers(&mut self, scene: &Scene) -> Result<RgbaImage> {
-        let v = scene.viewport.validate()?;
-        anyhow::ensure!(
-            scene.spans.len() <= super::protocol::MAX_CELLS
-                && scene.components.len() <= super::protocol::MAX_CELLS,
-            "Scene exceeds limits"
-        );
+        let v = validate_scene(scene)?;
         if scene.placements.is_empty() {
             return self.render_grid(scene, None, true, None, false);
         }
+        let font = self.prepare_placements(scene, v)?;
+        let [r, g, b] = rgb(&scene.background);
+        let alpha = if scene.background == "transparent" {
+            0
+        } else {
+            255
+        };
+        let mut frame =
+            RgbaImage::from_pixel(v.width, v.height, crate::image::Rgba([r, g, b, alpha]));
+        for placement in &scene.placements {
+            // Rasterize at the destination size. Text is never resized as an image.
+            let layer = self.render_grid(
+                &placement.project(scene),
+                Some(font),
+                false,
+                Some(placement),
+                false,
+            )?;
+            crate::image::imageops::overlay(
+                &mut frame,
+                &layer,
+                i64::from(placement.target.x),
+                i64::from(placement.target.y),
+            );
+        }
+        Ok(frame)
+    }
+
+    fn prepare_placements(&mut self, scene: &Scene, v: super::protocol::Viewport) -> Result<f32> {
         anyhow::ensure!(scene.placements.len() <= 16, "Too many pixel placements");
         let mut area = 0u64;
         for placement in &scene.placements {
@@ -1702,35 +1726,60 @@ impl Painter {
             .collect();
         anyhow::ensure!(images.len() <= 8, "Too many preview assets");
         self.assets.retain(|id, _| images.contains(id));
-        let [r, g, b] = rgb(&scene.background);
-        let alpha = if scene.background == "transparent" {
-            0
-        } else {
-            255
-        };
-        let mut frame =
-            RgbaImage::from_pixel(v.width, v.height, crate::image::Rgba([r, g, b, alpha]));
-        let font = ((v.height as f32 / f32::from(v.rows) * 0.84)
+        Ok(((v.height as f32 / f32::from(v.rows) * 0.84)
             .min(v.width as f32 / f32::from(v.columns) / 0.6))
         .floor()
-        .clamp(1., 64.);
+        .clamp(1., 64.))
+    }
+
+    #[cfg(feature = "gpu-renderer")]
+    pub(super) fn texture_canvas(
+        &mut self,
+        scene: &Scene,
+        rasterizer: &super::gpu::Rasterizer,
+    ) -> Result<super::gpu::Canvas> {
+        let v = validate_scene(scene)?;
+        if scene.placements.is_empty() {
+            return self.draw_gpu_grid(scene, rasterizer, None, None);
+        }
+        let font = self.prepare_placements(scene, v)?;
+        let mut frame = rasterizer.canvas(v.width, v.height);
+        if scene.background != "transparent" {
+            let [r, g, b] = rgb(&scene.background);
+            frame.fill_color(tiny_skia::Color::from_rgba8(r, g, b, 255));
+        }
         for placement in &scene.placements {
-            // Rasterize at the destination size. Text is never resized as an image.
-            let layer = self.render_grid(
+            let layer = self.draw_gpu_grid(
                 &placement.project(scene),
+                rasterizer,
                 Some(font),
-                false,
                 Some(placement),
-                false,
             )?;
-            crate::image::imageops::overlay(
-                &mut frame,
-                &layer,
-                i64::from(placement.target.x),
-                i64::from(placement.target.y),
-            );
+            frame.append_layer(layer, placement.target.x, placement.target.y)?;
         }
         Ok(frame)
+    }
+
+    #[cfg(feature = "gpu-renderer")]
+    fn draw_gpu_grid(
+        &mut self,
+        scene: &Scene,
+        rasterizer: &super::gpu::Rasterizer,
+        font: Option<f32>,
+        placement: Option<&super::placement::Placement>,
+    ) -> Result<super::gpu::Canvas> {
+        let canvas = self.draw_grid(
+            scene,
+            font,
+            placement.is_none(),
+            placement,
+            false,
+            |_, v| Ok(Pixmap::Gpu(Box::new(rasterizer.canvas(v.width, v.height)))),
+        )?;
+        let Pixmap::Gpu(canvas) = canvas else {
+            unreachable!("GPU grid returned a CPU canvas");
+        };
+        Ok(*canvas)
     }
 
     /// Punch live-video holes before compositing foreground artwork. A flattened
@@ -1814,7 +1863,57 @@ impl Painter {
         placement: Option<&super::placement::Placement>,
         transparent_background: bool,
     ) -> Result<RgbaImage> {
-        let viewport = scene.viewport.validate()?;
+        let canvas = self.draw_grid(
+            scene,
+            font_override,
+            manage_assets,
+            placement,
+            transparent_background,
+            |_painter, viewport| {
+                #[cfg(feature = "gpu-renderer")]
+                if let Some(gpu) = &_painter.gpu {
+                    return Ok(Pixmap::Gpu(Box::new(
+                        gpu.rasterizer.canvas(viewport.width, viewport.height),
+                    )));
+                }
+                Pixmap::new(viewport.width, viewport.height).context("Allocate graphical frame")
+            },
+        )?;
+        let mut pixels = match canvas {
+            Pixmap::Cpu(pixels) => pixels.take(),
+            #[cfg(feature = "gpu-renderer")]
+            Pixmap::Gpu(scene) => self
+                .gpu
+                .as_mut()
+                .context("GPU rasterizer is unavailable")?
+                .render(*scene)?,
+        };
+        if scene.background == "transparent" {
+            // Kitty expects straight RGBA. Unpremultiply antialiased edges so
+            // text and rounded corners don't develop dark halos over the terminal.
+            for p in pixels.as_chunks_mut::<4>().0 {
+                if p[3] != 0 {
+                    for c in 0..3 {
+                        p[c] = ((u32::from(p[c]) * 255 + u32::from(p[3]) / 2) / u32::from(p[3]))
+                            .min(255) as u8;
+                    }
+                }
+            }
+        }
+        RgbaImage::from_raw(scene.viewport.width, scene.viewport.height, pixels)
+            .context("Native frame pixels")
+    }
+
+    fn draw_grid(
+        &mut self,
+        scene: &Scene,
+        font_override: Option<f32>,
+        manage_assets: bool,
+        placement: Option<&super::placement::Placement>,
+        transparent_background: bool,
+        allocate: impl FnOnce(&Self, super::protocol::Viewport) -> Result<Pixmap>,
+    ) -> Result<Pixmap> {
+        let viewport = validate_scene(scene)?;
         if self
             .glyphs
             .image_cache
@@ -1826,25 +1925,12 @@ impl Painter {
         {
             self.glyphs.image_cache.clear();
         }
-        anyhow::ensure!(
-            scene.spans.len() <= super::protocol::MAX_CELLS
-                && scene.components.len() <= super::protocol::MAX_CELLS,
-            "Scene exceeds limits"
-        );
         let cw = viewport.width as f32 / f32::from(viewport.columns);
         let ch = viewport.height as f32 / f32::from(viewport.rows);
         // Match the terminal cell metrics; never expand text beyond its cell advance.
         let font =
             font_override.unwrap_or_else(|| (ch * 0.84).min(cw / 0.6).floor().clamp(1., 64.));
-        #[cfg(feature = "gpu-renderer")]
-        let mut canvas = if let Some(gpu) = &self.gpu {
-            Pixmap::Gpu(Box::new(gpu.canvas(viewport.width, viewport.height)))
-        } else {
-            Pixmap::new(viewport.width, viewport.height).context("Allocate graphical frame")?
-        };
-        #[cfg(not(feature = "gpu-renderer"))]
-        let mut canvas =
-            Pixmap::new(viewport.width, viewport.height).context("Allocate graphical frame")?;
+        let mut canvas = allocate(self, viewport)?;
         let [r, g, b] = rgb(&scene.background);
         if !transparent_background && scene.background != "transparent" {
             canvas.fill(tiny_skia::Color::from_rgba8(r, g, b, 255));
@@ -2286,29 +2372,18 @@ impl Painter {
         if manage_assets {
             self.assets.retain(|id, _| used.contains(id));
         }
-        let mut pixels = match canvas {
-            Pixmap::Cpu(pixels) => pixels.take(),
-            #[cfg(feature = "gpu-renderer")]
-            Pixmap::Gpu(scene) => self
-                .gpu
-                .as_mut()
-                .context("GPU rasterizer is unavailable")?
-                .render(*scene)?,
-        };
-        if scene.background == "transparent" {
-            // Kitty expects straight RGBA. Unpremultiply antialiased edges so
-            // text and rounded corners don't develop dark halos over the terminal.
-            for p in pixels.as_chunks_mut::<4>().0 {
-                if p[3] != 0 {
-                    for c in 0..3 {
-                        p[c] = ((u32::from(p[c]) * 255 + u32::from(p[3]) / 2) / u32::from(p[3]))
-                            .min(255) as u8;
-                    }
-                }
-            }
-        }
-        RgbaImage::from_raw(viewport.width, viewport.height, pixels).context("Native frame pixels")
+        Ok(canvas)
     }
+}
+
+fn validate_scene(scene: &Scene) -> Result<super::protocol::Viewport> {
+    let viewport = scene.viewport.validate()?;
+    anyhow::ensure!(
+        scene.spans.len() <= super::protocol::MAX_CELLS
+            && scene.components.len() <= super::protocol::MAX_CELLS,
+        "Scene exceeds limits"
+    );
+    Ok(viewport)
 }
 
 fn draw_image(

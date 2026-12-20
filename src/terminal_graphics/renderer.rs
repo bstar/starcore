@@ -10,6 +10,9 @@ use crossbeam_channel::{bounded, Receiver, Sender};
 
 use super::protocol::Scene;
 
+#[cfg(feature = "gpu-renderer")]
+pub use super::gpu::TextureRenderer;
+
 /// Scene rasterization policy; CPU remains the default reference implementation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
