@@ -2,8 +2,20 @@
 use super::protocol::Viewport;
 use std::io::{self, Write};
 
-pub(super) fn supported(graphics: bool, measured: bool, term: Option<&str>, mux: bool) -> bool {
-    graphics && measured && term == Some("xterm-kitty") && !mux
+pub(super) fn supported(
+    graphics: bool,
+    measured: bool,
+    term: Option<&str>,
+    program: Option<&str>,
+    mux: bool,
+) -> bool {
+    // STAR/PORT uses Ghostty VT, with a 256-color fallback when its
+    // terminfo is unavailable. Both profiles implement pixel SGR motion.
+    let pixel_terminal = matches!(
+        (term, program),
+        (Some("xterm-kitty"), _) | (Some("xterm-ghostty" | "xterm-256color"), Some("starport"))
+    );
+    graphics && measured && pixel_terminal && !mux
 }
 
 pub(super) struct Mode(bool);
@@ -46,11 +58,31 @@ mod tests {
     use super::*;
     #[test]
     fn image_support_alone_does_not_enable_pixel_mouse() {
-        assert!(supported(true, true, Some("xterm-kitty"), false));
-        assert!(!supported(true, true, Some("xterm-256color"), false));
-        assert!(!supported(true, false, Some("xterm-kitty"), false));
-        assert!(!supported(false, true, Some("xterm-kitty"), false));
-        assert!(!supported(true, true, Some("xterm-kitty"), true));
+        for (term, program) in [
+            (Some("xterm-kitty"), None),
+            (Some("xterm-ghostty"), Some("starport")),
+            (Some("xterm-256color"), Some("starport")),
+        ] {
+            assert!(supported(true, true, term, program, false));
+            assert!(!supported(true, false, term, program, false));
+            assert!(!supported(false, true, term, program, false));
+            assert!(!supported(true, true, term, program, true));
+        }
+        assert!(!supported(true, true, Some("xterm-256color"), None, false));
+        assert!(!supported(
+            true,
+            true,
+            Some("xterm-ghostty"),
+            Some("elsewhere"),
+            false
+        ));
+        assert!(!supported(
+            true,
+            true,
+            Some("screen-256color"),
+            Some("starport"),
+            false
+        ));
     }
     #[test]
     fn pixel_motion_within_one_cell_survives_logical_projection() {

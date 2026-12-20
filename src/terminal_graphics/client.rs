@@ -959,12 +959,13 @@ fn run_impl_with(
     let mut pixels = graphical_available && !preference.as_ref().is_some_and(|p| p.cells);
     capabilities.cell_presentation = Some(!pixels);
     // SGR 1016 uses the same event encoding as 1006, with pixel coordinates.
-    // Enable it only on a known Kitty terminal with measured pixel geometry;
+    // Enable it only on known terminals with measured pixel geometry;
     // graphics support alone is not evidence of pixel mouse support.
     capabilities.pixel_mouse = super::mouse::supported(
         graphical_available,
         capabilities.pixel_geometry == super::capabilities::PixelGeometry::Measured,
         std::env::var("TERM").ok().as_deref(),
+        std::env::var("TERM_PROGRAM").ok().as_deref(),
         std::env::var_os("TMUX").is_some() || std::env::var_os("STY").is_some(),
     );
     tracing::info!(?capabilities, "Terminal presentation capabilities");

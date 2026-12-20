@@ -4,8 +4,12 @@
 Build the isolated controller fixture first:
     nix develop -c cargo build --example pixel-mouse-probe --features terminal-graphics
 """
+import argparse
 import os, pty, fcntl, termios, struct, subprocess, tempfile, time, select, json, re
 from pathlib import Path
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--starport', action='store_true', help='exercise the STAR/PORT terminal profile')
+args = parser.parse_args()
 binary = str(Path(__file__).resolve().parents[1] / 'target/debug/examples/pixel-mouse-probe')
 with tempfile.TemporaryDirectory(prefix='staramp-pixel-mouse-') as temp:
     root = Path(temp)
@@ -13,6 +17,8 @@ with tempfile.TemporaryDirectory(prefix='staramp-pixel-mouse-') as temp:
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 100, 1000, 800))
     env = os.environ.copy()
     env.update(TERM='xterm-kitty', PIXEL_MOUSE_ROOT=str(root / 'session'), PIXEL_MOUSE_RECORD=str(root / 'inputs.jsonl'), STAR_GRAPHICS_SYSTEM_FONTS='0', XDG_RUNTIME_DIR=str(root / 'runtime'), HOME=str(root))
+    if args.starport:
+        env.update(TERM='xterm-ghostty', TERM_PROGRAM='starport')
     for key in ['TMUX', 'STY', 'SSH_CONNECTION', 'SSH_TTY', 'KITTY_WINDOW_ID', 'KITTY_LISTEN_ON']:
         env.pop(key, None)
 
