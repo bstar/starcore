@@ -491,7 +491,13 @@ pub(super) fn solve(
     };
     let bounds = Rect::new(0, 0, viewport.width, viewport.height);
     let bounds = if viewport.presentation == Presentation::Graphics {
-        inset(bounds, PADDING, PADDING, PADDING)
+        // The application rail owns its bottom inset and reaches the window edge.
+        let rail =
+            matches!(view.root.widget, Widget::Column)
+                && view.root.children.last().is_some_and(|node| {
+                    node.footer && node.visibility == super::Visibility::Expanded
+                });
+        inset(bounds, PADDING, PADDING, if rail { 0 } else { PADDING })
     } else {
         bounds
     };
@@ -535,6 +541,7 @@ pub(super) fn same_geometry(a: &View, b: &View) -> bool {
             && std::mem::discriminant(&a.widget) == std::mem::discriminant(&b.widget)
             && a.width == b.width
             && a.height == b.height
+            && a.footer == b.footer
             && a.visibility == b.visibility
             && a.overflow == b.overflow
             && a.priority == b.priority
@@ -662,4 +669,14 @@ fn footer_tracks_panel_height_only_in_graphics() {
     let footer = status.footer();
     assert_eq!(size(&footer, false, graphics).preferred, 40);
     assert_eq!(size(&footer, false, Viewport::cells(80, 24)).preferred, 1);
+    let view = View::new(Node::column(
+        "app",
+        vec![Node::column("body", vec![]), footer],
+    ));
+    for (viewport, height) in [(graphics, 40), (Viewport::cells(80, 24), 1)] {
+        let frame = solve(&view, viewport, 1, None).unwrap();
+        let area = frame.get(&"status".into()).unwrap().area;
+        assert_eq!(area.bottom(), viewport.height);
+        assert_eq!(area.height, height);
+    }
 }
