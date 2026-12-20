@@ -151,6 +151,8 @@ pub struct Node {
     pub children: Vec<Node>,
     pub width: Option<Size>,
     pub height: Option<Size>,
+    /// Application status strip aligned with the Playtronics panel rail.
+    pub footer: bool,
     pub visibility: Visibility,
     pub overflow: Overflow,
     pub priority: u16,
@@ -179,6 +181,12 @@ pub struct Node {
     pub popup_position: Option<(u16, u16)>,
 }
 impl Node {
+    /// Reserve the panel rail height in graphics and one row in cells.
+    pub fn footer(mut self) -> Self {
+        self.footer = true;
+        self
+    }
+
     pub fn new(id: impl Into<Id>, widget: Widget) -> Self {
         Self {
             id: id.into(),
@@ -186,6 +194,7 @@ impl Node {
             children: vec![],
             width: None,
             height: None,
+            footer: false,
             visibility: Visibility::Expanded,
             overflow: Overflow::Keep,
             priority: 0,

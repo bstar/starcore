@@ -217,6 +217,12 @@ pub(super) fn validate(view: &View) -> anyhow::Result<()> {
 }
 
 fn size(node: &Node, horizontal: bool, viewport: Viewport) -> panes::Size {
+    if !horizontal && node.footer {
+        return panes::Size::fixed(match viewport.presentation {
+            Presentation::Graphics => 40,
+            Presentation::Cells => 1,
+        });
+    }
     let default = if !horizontal
         && !matches!(
             node.widget,
@@ -646,4 +652,14 @@ pub(super) fn same_targets(a: &View, b: &View) -> bool {
             (Some(a), Some(b)) => same(a, b),
             _ => false,
         }
+}
+
+#[test]
+fn footer_tracks_panel_height_only_in_graphics() {
+    let status = Node::new("status", Widget::Status(String::new()));
+    let graphics = Viewport::graphics(1024, 768);
+    assert_eq!(size(&status, false, graphics).preferred, 24);
+    let footer = status.footer();
+    assert_eq!(size(&footer, false, graphics).preferred, 40);
+    assert_eq!(size(&footer, false, Viewport::cells(80, 24)).preferred, 1);
 }
