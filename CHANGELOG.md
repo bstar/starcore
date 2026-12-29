@@ -10,6 +10,9 @@ On 0.x, an API change is a minor bump and a fix is a patch.
 
 ### Added
 
+- Linux apps can register a native StarWM title menu with `app_menu::AppMenu`.
+  Settings and optional tab and layout actions run in the owning app.
+
 - Native viewers can negotiate `list_page_v1` for a bounded row atlas and
   per-connection input reconciliation. Unchanged atlases are omitted on the
   wire. Existing peers continue receiving complete ordinary scenes.

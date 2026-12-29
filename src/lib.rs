@@ -15,6 +15,8 @@
 //! two versions carrying the same number, which sends the reader looking for a
 //! problem that is not there.
 
+#[cfg(target_os = "linux")]
+pub mod app_menu;
 pub mod chrome;
 pub mod config;
 pub mod content_view;

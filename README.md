@@ -142,6 +142,21 @@ stdin and emits one deterministic snapshot per action. For example:
 its domain state. Reports contain presentation metadata only. Applications
 should redact their own content before adding it to a report.
 
+## Native Starfleet configuration menus
+
+Linux applications can register [`app_menu::AppMenu`](src/app_menu.rs) once
+per local UI process. Use `Action::Settings` to open the existing configuration
+panel, or `Action::ThemesAndSettings` when the panel includes a theme picker.
+Only advertise `NewTab` and `ToggleLayout` when the app implements them.
+Keep the registration alive beside the event loop. Forward each action to the
+same handler as the corresponding keyboard shortcut and wake the UI.
+
+StarWM anchors the menu to the app icon, blends it into the frame, and adds
+dock and panel controls. The application owns its settings, persistence and
+validation. Retain the keyboard route for other desktops and remote sessions.
+The v1 protocol identifies a process. Multi-window apps must route commands
+to their active window or use a separate process per window.
+
 ## Presentation and dependency boundaries
 
 The **unreleased 0.9 candidate** also supports engine-owned live content.
