@@ -573,7 +573,9 @@ pub struct Frontend {
     canvas: super::super::canvas_video::Frontend,
 }
 impl Frontend {
-    pub(in crate::terminal_graphics) fn fit_video(
+    /// Fit decoded video to its displayed region before HDR and RGBA conversion.
+    /// Call after composing a movie scene, including after a seek or track change.
+    pub fn fit_video(
         &self,
         scene: &super::super::protocol::Scene,
         terminal: super::super::protocol::Viewport,

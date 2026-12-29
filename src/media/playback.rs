@@ -38,6 +38,21 @@ pub struct Controls {
     audio_clock: AudioClock,
 }
 impl Controls {
+    // Use the same output-device clock as the presenter. A stalled or
+    // unprimed device cannot advance this clock past delivered audio.
+    fn late_for_audio(&self, seconds: f64) -> bool {
+        if self.paused.load(Ordering::Relaxed)
+            || !self.video_ready.load(Ordering::Acquire)
+            || !self.audio_active.load(Ordering::Acquire)
+        {
+            return false;
+        }
+        let origin = self.audio_origin_us.load(Ordering::Relaxed) as f64 / 1_000_000.0;
+        self.audio_clock
+            .seconds(self.audio_rate.load(Ordering::Relaxed))
+            .is_some_and(|time| origin + time > seconds + 0.065)
+    }
+
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             volume: AtomicU32::new(0),
@@ -254,14 +269,32 @@ impl Player {
                     if start > 0.0 && local {
                         input.seek((start * 1_000_000.0) as i64, ..)?;
                     }
+                    let mut skipped = 0;
                     let mut receive = |decoder: &mut codec::decoder::Video| -> Result<()> {
                         let mut f = frame::Video::empty();
                         while decoder.receive_frame(&mut f).is_ok() {
-                            let f = hardware::download(&f).context("Video frame transfer")?;
-                            let seconds = f.timestamp().unwrap_or(0) as f64 * f64::from(time);
+                            if ctrl.cancelled.load(Ordering::Relaxed) {
+                                anyhow::bail!("Cancelled");
+                            }
+                            let timestamp = f.timestamp();
+                            let seconds = timestamp.unwrap_or(0) as f64 * f64::from(time);
                             if local && seconds + 0.001 < start {
                                 continue;
                             }
+                            // Drop stale output before GPU readback and tone mapping.
+                            // Still decode dependencies and force periodic progress
+                            // across discontinuities in a damaged timestamp stream.
+                            if local
+                                && timestamp.is_some()
+                                && skipped < 12
+                                && ctrl.late_for_audio(seconds)
+                            {
+                                skipped += 1;
+                                ctrl.dropped.fetch_add(1, Ordering::Relaxed);
+                                continue;
+                            }
+                            skipped = 0;
+                            let f = hardware::download(&f).context("Video frame transfer")?;
                             let started = Instant::now();
                             let processed = if let Some(processor) = &mut processor {
                                 processor
@@ -856,6 +889,21 @@ fn schedule_frames(
 #[cfg(test)]
 mod clock_tests {
     use super::*;
+
+    #[test]
+    fn late_frames_follow_the_selected_audio_origin_and_respect_paused_seeks() {
+        let c = Controls::new();
+        c.audio_active.store(true, Ordering::Release);
+        c.audio_origin_us.store(225_000_000, Ordering::Relaxed);
+        c.audio_rate.store(48_000, Ordering::Relaxed);
+        c.audio_clock.publish(0, 48_000, 48_000);
+        assert!(!c.late_for_audio(225.0));
+        c.video_ready.store(true, Ordering::Release);
+        assert!(c.late_for_audio(225.8));
+        assert!(!c.late_for_audio(225.96));
+        c.paused.store(true, Ordering::Relaxed);
+        assert!(!c.late_for_audio(225.0));
+    }
 
     #[test]
     fn surround_reaches_alsa_in_its_channel_order() {
