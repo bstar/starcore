@@ -30,12 +30,13 @@ public struct SSHProfile: Codable, Equatable, Sendable {
 }
 public enum SSHCredential: Sendable { case password(String), privateKey(String) }
 public enum SSHError: Error, LocalizedError, Equatable {
-    case invalidProfile, hostKeyRequired(String), hostKeyChanged(String), authentication, timeout, disconnected, invalidBootstrap, unsupportedKey
+    case invalidProfile, hostKeyRequired(String), hostKeyChanged(String), authentication, passwordUnavailable, timeout, disconnected, invalidBootstrap, unsupportedKey
     public var errorDescription: String? {
         switch self {
         case .invalidProfile: return "Enter the SSH host, account, movie folder and server executable."
         case .hostKeyRequired(let key): return "Confirm this server's SSH fingerprint: \(key)"
         case .hostKeyChanged(let key): return "The server SSH key has changed: \(key). Check the connection settings."
+        case .passwordUnavailable: return "This server does not accept password sign-in."
         case .authentication: return "SSH sign-in failed. Check the account and password or private key."
         case .timeout: return "The SSH movie service did not respond in time."
         case .disconnected: return "The SSH movie connection closed."

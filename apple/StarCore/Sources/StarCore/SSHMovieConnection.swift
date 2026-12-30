@@ -21,10 +21,13 @@ public actor SSHMovieConnection {
         var parent: Channel?; var service: Channel?; var server: Channel?
         do {
             let ready=Once<Void>(group.next())
+            // NIOSSH can end a challenge without closing the transport. Propagate
+            // failures directly so the form does not wait for the network timeout.
+            auth.rejected = { ready.fail($0) }
             let tcp=NWProtocolTCP.Options(); tcp.enableKeepalive=true; tcp.keepaliveIdle=30; tcp.keepaliveInterval=15; tcp.keepaliveCount=3
             let channel=try await NIOTSConnectionBootstrap(group:group).tcpOptions(tcp).connectTimeout(.seconds(20)).channelInitializer { channel in
                 channel.eventLoop.makeCompletedFuture {
-                    try channel.pipeline.syncOperations.addHandlers(NIOSSHHandler(role:.client(.init(userAuthDelegate:auth, serverAuthDelegate:HostKey(expected:profile.hostKeyFingerprint))),allocator:channel.allocator,inboundChildChannelInitializer:nil), Ready(ready:ready))
+                    try channel.pipeline.syncOperations.addHandlers(NIOSSHHandler(role:.client(.init(userAuthDelegate:auth, serverAuthDelegate:HostKey(expected:profile.hostKeyFingerprint,ready:ready))),allocator:channel.allocator,inboundChildChannelInitializer:nil), Ready(ready:ready))
                 }
             }.connect(host:profile.host,port:profile.port).get()
             parent=channel
@@ -89,24 +92,39 @@ private final class Once<T>: @unchecked Sendable {
     func fail(_ error:Error) { let current=promise; promise=nil; current?.fail(error) }
 }
 private final class Authentication: NIOSSHClientUserAuthenticationDelegate, @unchecked Sendable {
+    var rejected: ((SSHError) -> Void)?
     let profile:SSHProfile; let credential:SSHCredential; let key:NIOSSHPrivateKey?; var offered=false
     init(profile:SSHProfile,credential:SSHCredential) throws { self.profile=profile; self.credential=credential; if case .privateKey(let text)=credential { key=try privateKey(text) } else { key=nil } }
     func nextAuthenticationType(availableMethods:NIOSSHAvailableUserAuthenticationMethods,nextChallengePromise:EventLoopPromise<NIOSSHUserAuthenticationOffer?>) {
-        guard !offered else { nextChallengePromise.succeed(nil); return }; offered=true
+        if case .password = credential, !availableMethods.contains(.password) {
+            rejected?(.passwordUnavailable)
+            nextChallengePromise.succeed(nil)
+            return
+        }
+        guard !offered else { rejected?(.authentication); nextChallengePromise.succeed(nil); return }
+        offered=true
         if let key=key, availableMethods.contains(.publicKey) { nextChallengePromise.succeed(.init(username:profile.username,serviceName:"",offer:.privateKey(.init(privateKey:key)))) }
         else if case .password(let password)=credential, availableMethods.contains(.password) { nextChallengePromise.succeed(.init(username:profile.username,serviceName:"",offer:.password(.init(password:password)))) }
-        else { nextChallengePromise.fail(SSHError.authentication) }
+        else {
+            rejected?(.authentication)
+            nextChallengePromise.succeed(nil)
+        }
     }
 }
 private final class HostKey: NIOSSHClientServerAuthenticationDelegate {
     let expected:String
-    init(expected:String) { self.expected=expected }
+    let ready:Once<Void>
+    init(expected:String,ready:Once<Void>) { self.expected=expected; self.ready=ready }
     func validateHostKey(hostKey:NIOSSHPublicKey,validationCompletePromise:EventLoopPromise<Void>) {
         let pieces=String(openSSHPublicKey:hostKey).split(separator:" ")
         guard pieces.count>=2, let bytes=Data(base64Encoded:String(pieces[1])) else { validationCompletePromise.fail(SSHError.invalidBootstrap); return }
         let fingerprint="SHA256:"+Data(SHA256.hash(data:bytes)).base64EncodedString().replacingOccurrences(of:"=",with:"")
         if expected == fingerprint { validationCompletePromise.succeed(()) }
-        else { validationCompletePromise.fail(expected.isEmpty ? SSHError.hostKeyRequired(fingerprint) : SSHError.hostKeyChanged(fingerprint)) }
+        else {
+            let error = expected.isEmpty ? SSHError.hostKeyRequired(fingerprint) : SSHError.hostKeyChanged(fingerprint)
+            ready.fail(error)
+            validationCompletePromise.fail(error)
+        }
     }
 }
 private final class Ready: ChannelInboundHandler {
